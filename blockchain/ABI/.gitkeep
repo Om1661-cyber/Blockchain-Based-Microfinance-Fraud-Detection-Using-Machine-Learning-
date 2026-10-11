@@ -1,0 +1,2 @@
+# Blockchain ABI Directory
+This directory will contain the compiled contract ABI JSON exported from Remix IDE or the Solidity compiler.

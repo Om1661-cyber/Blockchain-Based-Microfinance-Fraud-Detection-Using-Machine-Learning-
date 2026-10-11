@@ -1,0 +1,105 @@
+import axios from 'axios';
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
+const api = axios.create({
+  baseURL: API_BASE_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+// Request Interceptor: Attach JWT Bearer token if present
+api.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
+// Response Interceptor: Handle session expiration (401)
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response && error.response.status === 401) {
+      // Clear expired credentials from localStorage
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      // If not already on /login or /register, redirect to login
+      if (
+        !window.location.pathname.includes('/login') &&
+        !window.location.pathname.includes('/register')
+      ) {
+        window.location.href = '/login';
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
+// Authentication Endpoints (Phase 5)
+export const authApi = {
+  register: async (userData) => {
+    const response = await api.post('/api/auth/register', userData);
+    return response.data;
+  },
+  login: async (credentials) => {
+    const response = await api.post('/api/auth/login', credentials);
+    return response.data;
+  },
+  getMe: async () => {
+    const response = await api.get('/api/auth/me');
+    return response.data;
+  },
+};
+
+// Loan Application Endpoints (Scaffolded Phase 6/7)
+export const loanApi = {
+  createLoan: async (loanData) => {
+    const response = await api.post('/api/loans/', loanData);
+    return response.data;
+  },
+  getLoans: async () => {
+    const response = await api.get('/api/loans/');
+    return response.data;
+  },
+  getLoanById: async (id) => {
+    const response = await api.get(`/api/loans/${id}`);
+    return response.data;
+  },
+};
+
+// Fraud Prediction Endpoints
+export const fraudApi = {
+  getPrediction: async (loanId) => {
+    const response = await api.get(`/api/fraud/${loanId}`);
+    return response.data;
+  },
+};
+
+// Blockchain Audit & Verification Endpoints (Phase 7)
+export const blockchainApi = {
+  getStatus: async () => {
+    const response = await api.get('/api/blockchain/status');
+    return response.data;
+  },
+  getRecord: async (loanId) => {
+    const response = await api.get(`/api/blockchain/${loanId}`);
+    return response.data;
+  },
+  verifyRecord: async (loanId) => {
+    const response = await api.get(`/api/blockchain/verify/${loanId}`);
+    return response.data;
+  },
+  registerRecord: async (loanId) => {
+    const response = await api.post(`/api/blockchain/register/${loanId}`);
+    return response.data;
+  },
+};
+
+export default api;
+

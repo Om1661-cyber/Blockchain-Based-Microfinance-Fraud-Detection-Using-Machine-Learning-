@@ -1,0 +1,5 @@
+# ML Models Directory
+Trained model artifacts (.pkl / .joblib) and metadata are stored here:
+- fraud_model.pkl
+- preprocessor.pkl
+- model_metadata.json

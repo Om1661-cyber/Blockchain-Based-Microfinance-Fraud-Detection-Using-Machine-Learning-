@@ -180,7 +180,7 @@ class BlockchainService:
             "block_number": receipt.blockNumber,
             "gas_used": receipt.gasUsed,
             "contract_address": contract_addr,
-            "blockchain_network": f"Anvil Local EVM (Chain ID {chain_id})",
+            "blockchain_network": f"{settings.BLOCKCHAIN_NETWORK_NAME} (Chain ID {chain_id})",
             "application_hash": application_hash,
             "recorded_by": account.address,
             "recorded_at": datetime.now(timezone.utc),

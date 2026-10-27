@@ -113,8 +113,8 @@ def run_sample_predictions():
             "name": "Case 1: Low-Risk Borrower (Solid profile)",
             "data": {
                 "age": 38,
-                "monthly_income": 950.0,
-                "loan_amount": 1200.0,
+                "monthly_income": 35000.0,
+                "loan_amount": 45000.0,
                 "loan_duration_months": 12,
                 "employment_type": "Salaried",
                 "existing_loans": 1,
@@ -128,8 +128,8 @@ def run_sample_predictions():
             "name": "Case 2: Medium-Risk Borrower (Moderate debt burden & fair history)",
             "data": {
                 "age": 32,
-                "monthly_income": 500.0,
-                "loan_amount": 1200.0,
+                "monthly_income": 20000.0,
+                "loan_amount": 35000.0,
                 "loan_duration_months": 12,
                 "employment_type": "Self-Employed",
                 "existing_loans": 1,
@@ -139,13 +139,12 @@ def run_sample_predictions():
                 "repayment_history": "Fair",
             },
         },
-
         {
             "name": "Case 3: High-Risk Application (Burst velocity, defaults & mismatch)",
             "data": {
                 "age": 24,
-                "monthly_income": 220.0,
-                "loan_amount": 2500.0,
+                "monthly_income": 6000.0,
+                "loan_amount": 75000.0,
                 "loan_duration_months": 6,
                 "employment_type": "Unemployed",
                 "existing_loans": 4,

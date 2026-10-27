@@ -45,7 +45,7 @@ def get_blockchain_status():
         "chain_id": chain_id,
         "contract_address": contract_addr or None,
         "contract_configured": is_contract_ready,
-        "network": f"Anvil Local EVM (Chain ID {chain_id})" if connected else "Disconnected",
+        "network": f"{settings.BLOCKCHAIN_NETWORK_NAME} (Chain ID {chain_id})" if connected else "Disconnected",
     }
 
 

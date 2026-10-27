@@ -6,18 +6,34 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 ENV_FILE = BASE_DIR / ".env"
 
+INSECURE_DEFAULT_SECRETS = {
+    "temporary-secret-key-change-in-production",
+    "replace-with-a-secure-random-secret-key",
+    "secret",
+    "changeme",
+    "admin",
+    "password",
+}
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Blockchain-Based Microfinance Fraud Detection"
     API_V1_STR: str = "/api"
-    DEBUG: bool = True
+    ENVIRONMENT: str = "production"
+    DEBUG: bool = False
 
     # Database
     DATABASE_URL: str = "postgresql+psycopg2://postgres:postgres@localhost:5432/microfinance_fraud"
 
     # Security
-    SECRET_KEY: str = "temporary-secret-key-change-in-production"
+    SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+
+    # Cryptographic keys
+    IDENTITY_HMAC_KEY: str = ""
+    HASH_HMAC_KEY: str = ""
+    PROFILE_ENCRYPTION_KEY: str = ""
+    SCORING_SIGNER_KEY: str = ""
 
     # CORS Configuration
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
@@ -28,6 +44,7 @@ class Settings(BaseSettings):
 
     # Blockchain
     BLOCKCHAIN_RPC_URL: str = "http://127.0.0.1:8545"
+    BLOCKCHAIN_NETWORK_NAME: str = "Anvil Local EVM"
     BLOCKCHAIN_CONTRACT_ADDRESS: str = ""
     CONTRACT_ADDRESS: str = ""
     BLOCKCHAIN_PRIVATE_KEY: str = ""
@@ -42,6 +59,37 @@ class Settings(BaseSettings):
         if not self.CORS_ORIGINS:
             return ["http://localhost:5173", "http://127.0.0.1:5173"]
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+    @property
+    def cors_allow_credentials(self) -> bool:
+        # Never allow credentials with wildcard '*' origins
+        return "*" not in self.cors_origins_list
+
+    def validate_production_invariants(self) -> None:
+        """
+        Validates safety invariants for production environments.
+        Refuses startup if insecure defaults or configurations are detected.
+        """
+        env = self.ENVIRONMENT.lower().strip()
+        if env == "production":
+            if self.DEBUG:
+                raise ValueError("Insecure configuration: DEBUG must be False in production mode.")
+
+            secret = self.SECRET_KEY.strip()
+            if not secret or secret in INSECURE_DEFAULT_SECRETS or len(secret) < 32:
+                raise ValueError(
+                    "Insecure configuration: A cryptographically strong SECRET_KEY (min 32 chars) "
+                    "must be set in production mode."
+                )
+
+            if "*" in self.cors_origins_list:
+                raise ValueError("Insecure configuration: CORS origins cannot contain wildcard '*' in production mode.")
+
+            signer = (self.BLOCKCHAIN_PRIVATE_KEY or "").strip()
+            if not signer:
+                raise ValueError(
+                    "Insecure configuration: BLOCKCHAIN_PRIVATE_KEY is required in production mode."
+                )
 
     model_config = SettingsConfigDict(
         env_file=(str(ENV_FILE), ".env"),

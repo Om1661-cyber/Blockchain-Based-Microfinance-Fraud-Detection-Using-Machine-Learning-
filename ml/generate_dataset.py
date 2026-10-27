@@ -46,21 +46,22 @@ def generate_dataset(n_samples: int = DEFAULT_SAMPLE_SIZE, random_seed: int = RA
     age_raw = rng.normal(loc=35, scale=11, size=n_samples)
     age = np.clip(np.round(age_raw), 18, 70).astype(int)
 
-    # 3. Monthly Income (in USD, calibrated by employment type)
+    # 3. Monthly Income (in INR, calibrated by employment type)
+    # Range roughly ₹4,000 to ₹80,000
     monthly_income = np.zeros(n_samples, dtype=float)
     for i in range(n_samples):
         emp = employment_type[i]
         if emp == "Salaried":
-            val = rng.lognormal(mean=6.3, sigma=0.45)  # median ~$545, mean ~$620
+            val = rng.lognormal(mean=10.25, sigma=0.40)  # median ~₹28,000
         elif emp == "Self-Employed":
-            val = rng.lognormal(mean=6.1, sigma=0.55)  # median ~$445
+            val = rng.lognormal(mean=10.00, sigma=0.48)  # median ~₹22,000
         elif emp == "Daily Wage":
-            val = rng.lognormal(mean=5.5, sigma=0.35)  # median ~$245
+            val = rng.lognormal(mean=9.15, sigma=0.30)   # median ~₹9,500
         elif emp == "Informal/Gig":
-            val = rng.lognormal(mean=5.7, sigma=0.40)  # median ~$300
+            val = rng.lognormal(mean=9.40, sigma=0.35)   # median ~₹12,000
         else:  # Unemployed / Occasional
-            val = rng.lognormal(mean=5.0, sigma=0.35)  # median ~$150
-        monthly_income[i] = np.clip(round(val, 2), 120.0, 4500.0)
+            val = rng.lognormal(mean=8.50, sigma=0.25)   # median ~₹5,000
+        monthly_income[i] = np.clip(round(val, 2), 4000.0, 80000.0)
 
     # 4. Loan Duration Months (standard microfinance tenures)
     tenure_choices = np.array([3, 6, 12, 18, 24, 36])
@@ -115,7 +116,8 @@ def generate_dataset(n_samples: int = DEFAULT_SAMPLE_SIZE, random_seed: int = RA
     recent_apps_raw[burst_mask] += rng.integers(3, 7, size=np.sum(burst_mask))
     recent_applications = np.clip(recent_apps_raw, 0, 8).astype(int)
 
-    # 10. Loan Amount (correlated with income, duration, with intentional mismatches)
+    # 10. Loan Amount (in INR, correlated with income, duration, with intentional mismatches)
+    # Range roughly ₹5,000 to ₹2,00,000
     loan_amount = np.zeros(n_samples, dtype=float)
     # Anomaly flag for loan-to-income mismatch
     mismatch_mask = rng.random(n_samples) < 0.09
@@ -129,7 +131,7 @@ def generate_dataset(n_samples: int = DEFAULT_SAMPLE_SIZE, random_seed: int = RA
             # Normal microfinance ratio: requesting 0.8x to 3.5x monthly income
             multiplier = rng.uniform(0.6, 3.2)
         amount = income * multiplier * (0.85 + 0.15 * (duration / 12.0))
-        loan_amount[i] = round(float(np.clip(amount, 100.0, 10000.0)), 2)
+        loan_amount[i] = round(float(np.clip(amount, 5000.0, 200000.0)), 2)
 
     # -------------------------------------------------------------
     # 11. Latent Fraud-Risk Factor Modeling & Bernoulli Label Sampling
@@ -153,7 +155,7 @@ def generate_dataset(n_samples: int = DEFAULT_SAMPLE_SIZE, random_seed: int = RA
     }
 
     loan_to_income = loan_amount / monthly_income
-    debt_burden_ratio = (existing_loans * 150.0 + (loan_amount / loan_duration_months)) / monthly_income
+    debt_burden_ratio = (existing_loans * 1500.0 + (loan_amount / loan_duration_months)) / monthly_income
     credit_risk_std = (650.0 - credit_score) / 100.0
     velocity_risk = (recent_applications - 1.0) / 1.5
 

@@ -104,8 +104,11 @@ def test_01_missing_authentication_rejected():
     assert res.status_code == 401
 
 
-def test_02_invalid_payload_validation():
+def test_02_invalid_payload_validation(setup_users):
     """Payload with missing required fields or out-of-range values returns 422."""
+    b1_id = setup_users["b1"].id
+    token = create_access_token(subject=b1_id, role="BORROWER")
+
     # Underage borrower (<18)
     invalid_age = {
         "age": 16,
@@ -116,7 +119,6 @@ def test_02_invalid_payload_validation():
         "credit_score": 720,
         "repayment_history": "Good",
     }
-    token = create_access_token(subject=1, role="BORROWER")
     res = client.post("/api/loans/", json=invalid_age, headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 422
 

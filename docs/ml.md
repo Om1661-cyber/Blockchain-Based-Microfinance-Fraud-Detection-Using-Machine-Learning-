@@ -31,8 +31,8 @@ This ML service analyzes borrower demographic and loan request features to predi
 
 ### Numerical Features (8)
 1. `age` (18–70): Borrower age.
-2. `monthly_income` ($120.00–$2,532.00): Borrower monthly income in USD.
-3. `loan_amount` ($100.00–$10,000.00): Requested loan principal.
+2. `monthly_income` (₹4,000.00–₹80,000.00): Borrower monthly income in INR.
+3. `loan_amount` (₹5,000.00–₹2,00,000.00): Requested loan principal in INR.
 4. `loan_duration_months` (3, 6, 12, 18, 24, 36): Loan tenure.
 5. `existing_loans` (0–6): Active loans across microfinance lenders.
 6. `previous_defaults` (0–4): Historical count of loan defaults.

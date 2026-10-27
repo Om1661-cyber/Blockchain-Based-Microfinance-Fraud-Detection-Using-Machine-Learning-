@@ -77,6 +77,28 @@ class Settings(BaseSettings):
     CONTRACT_ADDRESS: str = ""
     BLOCKCHAIN_PRIVATE_KEY: str = ""
     BLOCKCHAIN_CHAIN_ID: int = 31337
+    BLOCKCHAIN_CONFIRMATIONS: int = 1
+    BLOCKCHAIN_NETWORK_PROFILE: str = "anvil"
+    KEY_PROVIDER_TYPE: str = "env"
+    BLOCKCHAIN_TIMEOUT_SECONDS: int = 30
+    BLOCKCHAIN_EXPLORER_BASE_URL: str = ""
+
+    @property
+    def effective_explorer_base_url(self) -> str:
+        if self.BLOCKCHAIN_EXPLORER_BASE_URL:
+            return self.BLOCKCHAIN_EXPLORER_BASE_URL.rstrip("/")
+        profile = self.BLOCKCHAIN_NETWORK_PROFILE.lower().strip()
+        if profile == "sepolia":
+            return "https://sepolia.etherscan.io"
+        elif profile == "amoy":
+            return "https://amoy.polygonscan.com"
+        return ""
+
+    def get_explorer_tx_url(self, tx_hash: str) -> str:
+        base = self.effective_explorer_base_url
+        if base and tx_hash:
+            return f"{base}/tx/{tx_hash}"
+        return ""
 
     @property
     def effective_contract_address(self) -> str:

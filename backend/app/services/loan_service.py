@@ -1,23 +1,27 @@
 """
 Loan Application Business Logic Service
 ========================================
-Manages loan creation, retrieval, authorization checks, and automated ML fraud evaluation.
+Manages loan creation, retrieval, authorization checks, automated ML fraud evaluation,
+automated blockchain outbox anchoring, and full lifecycle state machine transitions.
 """
 
+import json
 from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.security import generate_canonical_application_hash
 from app.models.audit_log import AuditLog
 from app.models.loan import LoanApplication, LoanStatus
 from app.models.user import User, UserRole
+from app.models.blockchain_outbox import BlockchainOutbox, OutboxStatus
 from app.schemas.loan import LoanApplicationCreate
 from app.services.fraud_service import evaluate_and_record_fraud_prediction
-
-
 from app.services.kyc_service import kyc_service
 from app.services.history_service import history_service
 from app.services.fraud_rules import fraud_rules_engine
+from app.services.blockchain_service import blockchain_service
+from app.services.blockchain_worker import blockchain_worker
 
 
 def create_loan_application(
@@ -28,7 +32,8 @@ def create_loan_application(
     """
     Creates a new microfinance loan application in PostgreSQL.
     Strictly verifies borrower KYC, derives risk history server-side from internal records,
-    evaluates rule-based signals, executes ML inference, and writes an audit log entry.
+    evaluates rule-based signals, executes ML inference, writes an audit log entry,
+    and queues an automated on-chain anchoring outbox task.
     All operations are committed in a single atomic database transaction.
     """
     try:
@@ -60,6 +65,7 @@ def create_loan_application(
             repayment_history=history["repayment_history"],
             group_id=loan_in.group_id,
             status=LoanStatus.PENDING,
+            hash_version=2,
         )
         db.add(loan)
         db.flush()  # Flush to generate loan.id for foreign key reference
@@ -104,9 +110,34 @@ def create_loan_application(
         )
         db.add(audit_entry)
 
-        # 8. Commit all changes atomically
+        # 8. Queue automated on-chain anchoring outbox task in the same transaction
+        app_hash = generate_canonical_application_hash(loan, prediction, hash_version=2)
+        risk_level_code = 0 if risk_str == "LOW" else (1 if risk_str == "MEDIUM" else 2)
+        outbox_payload = {
+            "application_hash": app_hash,
+            "risk_level": risk_level_code,
+            "model_hash": prediction.model_hash or ("0x" + "00" * 32),
+            "identity_hmac": profile.national_id_hmac if profile else ("0x" + "00" * 32),
+            "borrower_signature": loan.borrower_consent_signature,
+        }
+        outbox_entry = BlockchainOutbox(
+            loan_id=loan.id,
+            action="RECORD_SCORED_LOAN",
+            payload=json.dumps(outbox_payload),
+            status=OutboxStatus.PENDING,
+        )
+        db.add(outbox_entry)
+
+        # 9. Commit all changes atomically
         db.commit()
         db.refresh(loan)
+
+        # 10. Trigger immediate outbox worker attempt
+        try:
+            blockchain_worker.process_pending_outbox(db, limit=5)
+        except Exception:
+            pass
+
         return loan
 
     except Exception as e:
@@ -119,10 +150,7 @@ def get_loan_by_id(
     loan_id: int,
     current_user: User,
 ) -> LoanApplication:
-    """
-    Retrieves a loan application by ID.
-    Enforces authorization: Borrowers can only view their own applications; Admins can view any.
-    """
+    """Retrieves a loan application by ID enforcing role-based permissions."""
     loan = db.query(LoanApplication).filter(LoanApplication.id == loan_id).first()
     if not loan:
         raise HTTPException(
@@ -131,7 +159,8 @@ def get_loan_by_id(
         )
 
     # Authorization check
-    if current_user.role != UserRole.ADMIN and loan.user_id != current_user.id:
+    allowed_roles = [UserRole.ADMIN, getattr(UserRole, "LOAN_OFFICER", "ADMIN"), getattr(UserRole, "AUDITOR", "ADMIN"), getattr(UserRole, "REGULATOR", "ADMIN")]
+    if current_user.role not in allowed_roles and loan.user_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: You do not have permission to view this loan application",
@@ -144,13 +173,10 @@ def get_loans(
     db: Session,
     current_user: User,
 ) -> List[LoanApplication]:
-    """
-    Retrieves a list of loan applications.
-    Borrowers receive only their submitted applications.
-    Administrators receive all applications across the platform.
-    """
+    """Retrieves list of loan applications with role scoping."""
     query = db.query(LoanApplication)
-    if current_user.role != UserRole.ADMIN:
+    allowed_management_roles = [UserRole.ADMIN, getattr(UserRole, "LOAN_OFFICER", "ADMIN"), getattr(UserRole, "AUDITOR", "ADMIN"), getattr(UserRole, "REGULATOR", "ADMIN")]
+    if current_user.role not in allowed_management_roles:
         query = query.filter(LoanApplication.user_id == current_user.id)
 
     return query.order_by(LoanApplication.id.desc()).all()
@@ -166,11 +192,10 @@ def apply_admin_decision(
     """
     Enforces administrator loan decision workflow:
     - Validates allowed decisions: APPROVED, REJECTED, MANUAL_REVIEW.
-    - Prevents arbitrary updates on non-existent loans (HTTP 404).
-    - Enforces status transition rules (rejects modifying finalized terminal loans).
-    - Updates loan status transactionally.
-    - Records an audit log event with administrator identity and review remarks.
-    - Preserves borrower ownership and financial features.
+    - Identity registry hook: verifies borrower cross-institution status on blockchain before approval.
+    - Enforces status transition rules.
+    - Transactionally queues blockchain outbox event for lifecycle update.
+    - Emits audit log entry.
     """
     loan = db.query(LoanApplication).filter(LoanApplication.id == loan_id).first()
     if not loan:
@@ -194,8 +219,8 @@ def apply_admin_decision(
 
     target_status = allowed_decisions[norm_decision]
 
-    # Enforce status transitions: finalized terminal decisions cannot be modified
-    if loan.status in (LoanStatus.APPROVED, LoanStatus.REJECTED):
+    # Terminal state checks
+    if loan.status in (LoanStatus.APPROVED, LoanStatus.REJECTED, LoanStatus.DEFAULTED, LoanStatus.CLOSED):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot change decision for loan #{loan_id}: application is already finalized as {loan.status.value}",
@@ -206,6 +231,25 @@ def apply_admin_decision(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Loan application #{loan_id} is already in {target_status.value} status",
         )
+
+    # --- REQUIREMENT 7: IDENTITY REGISTRY HOOK ---
+    if target_status == LoanStatus.APPROVED:
+        profile = kyc_service.get_profile_by_user_id(db, loan.user_id)
+        if profile and profile.national_id_hmac:
+            stats = blockchain_service.check_borrower(profile.national_id_hmac)
+            if stats.get("is_blacklisted"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot approve loan: Borrower identity is blacklisted in cross-institution registry.",
+                )
+            if stats.get("active_loans", 0) >= 3 and not (notes and "override" in notes.lower()):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"Cannot approve loan: Borrower has {stats['active_loans']} active loans across "
+                        "institutions (limit 2). Explicit override required in review notes."
+                    ),
+                )
 
     previous_status = loan.status
     loan.status = target_status
@@ -222,8 +266,143 @@ def apply_admin_decision(
         ),
     )
     db.add(audit_entry)
+
+    # Queue automated on-chain anchoring outbox task
+    new_hash = generate_canonical_application_hash(loan, loan.fraud_prediction, hash_version=2)
+    outbox_entry = BlockchainOutbox(
+        loan_id=loan.id,
+        action="UPDATE_STATUS",
+        payload=json.dumps({
+            "status": target_status.value,
+            "application_hash": new_hash,
+        }),
+        status=OutboxStatus.PENDING,
+    )
+    db.add(outbox_entry)
+
     db.commit()
     db.refresh(loan)
 
+    try:
+        blockchain_worker.process_pending_outbox(db, limit=5)
+    except Exception:
+        pass
+
     return loan
 
+
+# --- EXTENDED LIFECYCLE STATE TRANSITIONS ---
+
+def disburse_loan(
+    db: Session,
+    loan_id: int,
+    officer_user: User,
+    notes: Optional[str] = None,
+) -> LoanApplication:
+    """Transitions loan from APPROVED to DISBURSED."""
+    loan = db.query(LoanApplication).filter(LoanApplication.id == loan_id).first()
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found.")
+    if loan.status != LoanStatus.APPROVED:
+        raise HTTPException(status_code=400, detail=f"Cannot disburse loan in status {loan.status.value}. Must be APPROVED.")
+
+    loan.status = LoanStatus.DISBURSED
+    new_hash = generate_canonical_application_hash(loan, loan.fraud_prediction, hash_version=2)
+
+    db.add(AuditLog(
+        user_id=officer_user.id,
+        loan_application_id=loan.id,
+        action="LOAN_DISBURSED",
+        description=f"Loan #{loan.id} disbursed. {notes or ''}".strip(),
+    ))
+    db.add(BlockchainOutbox(
+        loan_id=loan.id,
+        action="UPDATE_STATUS",
+        payload=json.dumps({"status": "DISBURSED", "application_hash": new_hash}),
+        status=OutboxStatus.PENDING,
+    ))
+    db.commit()
+    db.refresh(loan)
+
+    try:
+        blockchain_worker.process_pending_outbox(db, limit=5)
+    except Exception:
+        pass
+    return loan
+
+
+def record_repayment(
+    db: Session,
+    loan_id: int,
+    current_user: User,
+    amount: float,
+    is_final_payment: bool = False,
+) -> LoanApplication:
+    """Records a repayment, transitioning status to REPAYING or CLOSED."""
+    loan = db.query(LoanApplication).filter(LoanApplication.id == loan_id).first()
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found.")
+    if loan.status not in (LoanStatus.DISBURSED, LoanStatus.REPAYING):
+        raise HTTPException(status_code=400, detail=f"Cannot record repayment for loan in status {loan.status.value}.")
+
+    loan.status = LoanStatus.CLOSED if is_final_payment else LoanStatus.REPAYING
+    new_hash = generate_canonical_application_hash(loan, loan.fraud_prediction, hash_version=2)
+
+    db.add(AuditLog(
+        user_id=current_user.id,
+        loan_application_id=loan.id,
+        action="LOAN_REPAID" if is_final_payment else "LOAN_REPAYMENT_INSTALLMENT",
+        description=f"Repayment of ₹{amount:,.2f} recorded for Loan #{loan.id}. Status: {loan.status.value}",
+    ))
+    db.add(BlockchainOutbox(
+        loan_id=loan.id,
+        action="UPDATE_STATUS",
+        payload=json.dumps({"status": loan.status.value, "application_hash": new_hash}),
+        status=OutboxStatus.PENDING,
+    ))
+    db.commit()
+    db.refresh(loan)
+
+    try:
+        blockchain_worker.process_pending_outbox(db, limit=5)
+    except Exception:
+        pass
+    return loan
+
+
+def record_default(
+    db: Session,
+    loan_id: int,
+    admin_user: User,
+    notes: Optional[str] = None,
+) -> LoanApplication:
+    """Transitions loan from DISBURSED/REPAYING to DEFAULTED."""
+    loan = db.query(LoanApplication).filter(LoanApplication.id == loan_id).first()
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found.")
+    if loan.status not in (LoanStatus.DISBURSED, LoanStatus.REPAYING):
+        raise HTTPException(status_code=400, detail=f"Cannot default loan in status {loan.status.value}.")
+
+    loan.status = LoanStatus.DEFAULTED
+    new_hash = generate_canonical_application_hash(loan, loan.fraud_prediction, hash_version=2)
+
+    db.add(AuditLog(
+        user_id=admin_user.id,
+        loan_application_id=loan.id,
+        action="LOAN_DEFAULTED",
+        description=f"Loan #{loan.id} defaulted. Notes: {notes or ''}".strip(),
+    ))
+    db.add(BlockchainOutbox(
+        loan_id=loan.id,
+        action="UPDATE_STATUS",
+        payload=json.dumps({"status": "DEFAULTED", "application_hash": new_hash}),
+        status=OutboxStatus.PENDING,
+    ))
+    db.commit()
+    db.refresh(loan)
+
+    try:
+        blockchain_worker.process_pending_outbox(db, limit=5)
+    except Exception:
+        pass
+    return loan

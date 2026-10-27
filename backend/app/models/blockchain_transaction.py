@@ -20,6 +20,8 @@ class BlockchainTransaction(Base):
     blockchain_network = Column(String(50), default="Remix VM / Local EVM", nullable=True)
     blockchain_loan_id = Column(Integer, nullable=True)
     application_hash = Column(String(66), nullable=True)
+    hash_version = Column(Integer, default=2, nullable=False)
+    status = Column(String(30), nullable=True)
     recorded_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
     loan_application = relationship("LoanApplication", back_populates="blockchain_transactions")

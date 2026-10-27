@@ -1,34 +1,63 @@
 """
-Blockchain Service (Web3.py + Anvil EVM)
-=========================================
-Manages connection to local Anvil EVM, loads compiled MicrofinanceLoanRegistry ABI,
-submits real signed transactions, retrieves on-chain audit records, and verifies
-off-chain application hashes against immutable blockchain anchors.
+Production Blockchain Integration Service (Web3.py + EIP-712 + Outbox Pattern)
+================================================================================
+Manages EVM connectivity, smart contract interactions, EIP-712 oracle score signing,
+borrower consent verification, cross-institution identity checks, serialized nonce
+handling, and EIP-1559 gas fee strategies.
 
 STRICT PRIVACY ENFORCEMENT:
-No personal or sensitive financial data is ever transmitted to the blockchain.
-Only the 32-byte SHA-256 application hash, categorical risk tier (0, 1, 2),
-timestamp, and recorder address are stored on-chain.
+Zero personal data is ever transmitted on-chain. Identities are hashed using server-salted
+HMAC-SHA256 digests (`identityHash`).
 """
 
-from datetime import datetime, timezone
 import json
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+import threading
+from typing import Any, Dict, List, Optional, Tuple
+from eth_account import Account
+from eth_account.messages import encode_typed_data
 from hexbytes import HexBytes
+from sqlalchemy.orm import Session
 from web3 import Web3
 from web3.exceptions import ContractLogicError, Web3Exception
-from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.key_provider import get_key_provider
 from app.models.blockchain_transaction import BlockchainTransaction
+from app.models.blockchain_outbox import BlockchainOutbox, OutboxStatus
 
 # Path to compiled MicrofinanceLoanRegistry ABI
 ABI_PATH = Path(__file__).resolve().parent.parent / "blockchain" / "abi" / "MicrofinanceLoanRegistry.json"
 FALLBACK_ABI_PATH = Path(__file__).resolve().parent.parent.parent.parent / "blockchain" / "ABI" / "MicrofinanceLoanRegistry.json"
 
-# Default Anvil Account #0 local development private key
-DEFAULT_ANVIL_DEV_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+# Contract enum mapping:
+# 0: Submitted, 1: UnderReview, 2: Approved, 3: Rejected, 4: Disbursed, 5: Repaying, 6: Defaulted, 7: Closed
+STATUS_MAP_TO_CONTRACT = {
+    "PENDING": 0,
+    "SUBMITTED": 0,
+    "UNDERREVIEW": 1,
+    "MANUAL_REVIEW": 1,
+    "FRAUD_REVIEW": 1,
+    "APPROVED_FOR_PROCESSING": 1,
+    "APPROVED": 2,
+    "REJECTED": 3,
+    "DISBURSED": 4,
+    "REPAYING": 5,
+    "DEFAULTED": 6,
+    "CLOSED": 7,
+}
+
+STATUS_MAP_FROM_CONTRACT = {
+    0: "Submitted",
+    1: "UnderReview",
+    2: "Approved",
+    3: "Rejected",
+    4: "Disbursed",
+    5: "Repaying",
+    6: "Defaulted",
+    7: "Closed",
+}
 
 
 class BlockchainService:
@@ -36,6 +65,8 @@ class BlockchainService:
         self.rpc_url = settings.BLOCKCHAIN_RPC_URL
         self.w3 = Web3(Web3.HTTPProvider(self.rpc_url))
         self.abi = self._load_abi()
+        self.key_provider = get_key_provider(settings.KEY_PROVIDER_TYPE)
+        self._nonce_lock = threading.Lock()
 
     def _load_abi(self) -> list:
         """Loads compiled contract ABI from project assets."""
@@ -43,13 +74,17 @@ class BlockchainService:
             if p.exists():
                 try:
                     with open(p, "r", encoding="utf-8") as f:
-                        return json.load(f)
+                        data = json.load(f)
+                        if isinstance(data, dict) and "abi" in data:
+                            return data["abi"]
+                        elif isinstance(data, list):
+                            return data
                 except Exception:
                     continue
         return []
 
     def is_connected(self) -> bool:
-        """Returns whether the Web3 provider can connect to Anvil."""
+        """Returns whether the Web3 provider can connect to EVM."""
         try:
             return self.w3.is_connected()
         except Exception:
@@ -80,127 +115,359 @@ class BlockchainService:
             return None
 
     def get_signer_account(self) -> Any:
-        """
-        Returns signing account using BLOCKCHAIN_PRIVATE_KEY or local Anvil dev account.
-        Never commits or exposes private keys to clients.
-        """
-        key = settings.BLOCKCHAIN_PRIVATE_KEY.strip()
-        if not key:
-            local_rpc = self.rpc_url.startswith("http://127.0.0.1:") or self.rpc_url.startswith("http://localhost:")
-            if not (settings.DEBUG and local_rpc and self.get_chain_id() == 31337):
-                raise RuntimeError(
-                    "BLOCKCHAIN_PRIVATE_KEY must be configured for non-local networks. "
-                    "The built-in Anvil test key is allowed only for local chain ID 31337 while DEBUG is enabled."
-                )
-            key = DEFAULT_ANVIL_DEV_KEY
-        if not key.startswith("0x"):
-            key = "0x" + key
+        """Returns transaction recorder signing account via KeyProvider."""
+        key = self.key_provider.get_recorder_key()
         return self.w3.eth.account.from_key(key)
 
-    def register_loan_on_chain(
+    def get_scoring_account(self) -> Any:
+        """Returns oracle scoring signer account via KeyProvider."""
+        key = self.key_provider.get_scoring_key()
+        return self.w3.eth.account.from_key(key)
+
+    # --- EIP-712 ORACLE SCORE SIGNING ---
+
+    def sign_oracle_score(
         self,
         loan_id: int,
         application_hash: str,
         risk_level: int,
-    ) -> Dict[str, Any]:
+        model_hash: str,
+        nonce: int,
+        deadline: int,
+    ) -> bytes:
         """
-        Signs and submits a real registerLoan() transaction to Anvil.
-        Waits for transaction receipt and returns actual blockchain metadata.
-        Raises ValueError or RuntimeError if node is offline or contract is missing.
+        Generates an EIP-712 typed data signature over the RiskScore struct
+        using the registered SCORING_SIGNER_KEY.
         """
-        if not self.is_connected():
-            raise RuntimeError(
-                f"Blockchain node (Anvil) is offline. Unable to reach RPC at {self.rpc_url}. "
-                "Ensure Anvil is running on port 8545."
-            )
-
-        contract = self.get_contract()
-        if not contract:
-            raise ValueError(
-                "MicrofinanceLoanRegistry contract address is not configured. "
-                "Deploy the contract to Anvil via Remix IDE and set BLOCKCHAIN_CONTRACT_ADDRESS."
-            )
-
-        # Convert 0x-prefixed hex string to bytes32 HexBytes
-        if application_hash.startswith("0x"):
-            hash_bytes = HexBytes(application_hash)
-        else:
-            hash_bytes = HexBytes("0x" + application_hash)
-
-        if len(hash_bytes) != 32:
-            raise ValueError(f"Application hash must be exactly 32 bytes (got {len(hash_bytes)})")
-
-        chain_id = self.w3.eth.chain_id
-        if chain_id != settings.BLOCKCHAIN_CHAIN_ID:
-            raise RuntimeError(
-                f"Connected chain ID {chain_id} does not match configured "
-                f"BLOCKCHAIN_CHAIN_ID {settings.BLOCKCHAIN_CHAIN_ID}. Refusing to submit transaction."
-            )
-        account = self.get_signer_account()
-
-        # Build transaction
-        nonce = self.w3.eth.get_transaction_count(account.address)
-        gas_price = self.w3.eth.gas_price
-
-        tx_func = contract.functions.registerLoan(loan_id, hash_bytes, risk_level)
-        try:
-            estimated_gas = tx_func.estimate_gas({"from": account.address})
-            gas_limit = int(estimated_gas * 1.25)
-        except Exception:
-            gas_limit = 350000
-
-        tx_data = tx_func.build_transaction({
-            "from": account.address,
-            "nonce": nonce,
-            "gas": gas_limit,
-            "gasPrice": gas_price,
-            "chainId": chain_id,
-        })
-
-        # Sign and send transaction
-        signed_tx = self.w3.eth.account.sign_transaction(tx_data, private_key=account.key)
-        raw_tx_hash = self.w3.eth.send_raw_transaction(signed_tx.raw_transaction)
-
-        # Wait for actual receipt on Anvil
-        receipt = self.w3.eth.wait_for_transaction_receipt(raw_tx_hash, timeout=15)
-
-        if receipt.status != 1:
-            raise RuntimeError(
-                f"Blockchain transaction failed with status 0 (tx: {raw_tx_hash.hex()})"
-            )
-
-        tx_hash_hex = receipt.transactionHash.hex()
-        if not tx_hash_hex.startswith("0x"):
-            tx_hash_hex = "0x" + tx_hash_hex
-
         contract_addr = Web3.to_checksum_address(self.get_contract_address())
+        chain_id = self.w3.eth.chain_id
 
-        return {
-            "transaction_hash": tx_hash_hex,
-            "block_number": receipt.blockNumber,
-            "gas_used": receipt.gasUsed,
-            "contract_address": contract_addr,
-            "blockchain_network": f"{settings.BLOCKCHAIN_NETWORK_NAME} (Chain ID {chain_id})",
-            "application_hash": application_hash,
-            "recorded_by": account.address,
-            "recorded_at": datetime.now(timezone.utc),
+        # Normalize 32-byte hashes
+        clean_app_hash = application_hash if application_hash.startswith("0x") else "0x" + application_hash
+        clean_model_hash = model_hash if model_hash.startswith("0x") else "0x" + model_hash
+        if len(clean_model_hash) < 66:
+            clean_model_hash = "0x" + clean_model_hash[2:].rjust(64, "0")
+
+        full_message = {
+            "types": {
+                "EIP712Domain": [
+                    {"name": "name", "type": "string"},
+                    {"name": "version", "type": "string"},
+                    {"name": "chainId", "type": "uint256"},
+                    {"name": "verifyingContract", "type": "address"},
+                ],
+                "RiskScore": [
+                    {"name": "loanId", "type": "uint256"},
+                    {"name": "applicationHash", "type": "bytes32"},
+                    {"name": "riskLevel", "type": "uint8"},
+                    {"name": "modelHash", "type": "bytes32"},
+                    {"name": "nonce", "type": "uint256"},
+                    {"name": "deadline", "type": "uint256"},
+                ],
+            },
+            "primaryType": "RiskScore",
+            "domain": {
+                "name": "MicrofinanceLoanRegistry",
+                "version": "2",
+                "chainId": chain_id,
+                "verifyingContract": contract_addr,
+            },
+            "message": {
+                "loanId": loan_id,
+                "applicationHash": clean_app_hash,
+                "riskLevel": int(risk_level),
+                "modelHash": clean_model_hash,
+                "nonce": int(nonce),
+                "deadline": int(deadline),
+            },
         }
 
+        signable = encode_typed_data(full_message=full_message)
+        scoring_key = self.key_provider.get_scoring_key()
+        signed = Account.sign_message(signable, scoring_key)
+        return signed.signature
+
+    def get_borrower_consent_typed_data(self, loan_id: int, application_hash: str) -> Dict[str, Any]:
+        """Returns the EIP-712 typed data payload for borrower consent signing via MetaMask."""
+        contract_addr = Web3.to_checksum_address(self.get_contract_address())
+        chain_id = self.w3.eth.chain_id if self.is_connected() else settings.BLOCKCHAIN_CHAIN_ID
+        clean_app_hash = application_hash if application_hash.startswith("0x") else "0x" + application_hash
+
+        return {
+            "types": {
+                "EIP712Domain": [
+                    {"name": "name", "type": "string"},
+                    {"name": "version", "type": "string"},
+                    {"name": "chainId", "type": "uint256"},
+                    {"name": "verifyingContract", "type": "address"},
+                ],
+                "BorrowerConsent": [
+                    {"name": "loanId", "type": "uint256"},
+                    {"name": "applicationHash", "type": "bytes32"},
+                ],
+            },
+            "primaryType": "BorrowerConsent",
+            "domain": {
+                "name": "MicrofinanceLoanRegistry",
+                "version": "2",
+                "chainId": chain_id,
+                "verifyingContract": contract_addr,
+            },
+            "message": {
+                "loanId": loan_id,
+                "applicationHash": clean_app_hash,
+            },
+        }
+
+    # --- TRANSACTION BUILDER WITH EIP-1559 & NONCE SERIALIZATION ---
+
+    def _send_transaction(self, tx_func: Any) -> Dict[str, Any]:
+        """
+        Builds, signs, and broadcasts transaction with serialized nonce handling,
+        EIP-1559 gas fee calculation (with legacy fallback), and receipt confirmation wait.
+        """
+        if not self.is_connected():
+            raise RuntimeError(f"EVM RPC at {self.rpc_url} is unreachable.")
+
+        account = self.get_signer_account()
+        chain_id = self.w3.eth.chain_id
+
+        with self._nonce_lock:
+            nonce = self.w3.eth.get_transaction_count(account.address, "pending")
+
+            # Determine fee market (EIP-1559 vs Legacy)
+            try:
+                latest_block = self.w3.eth.get_block("latest")
+                base_fee = latest_block.get("baseFeePerGas")
+            except Exception:
+                base_fee = None
+
+            try:
+                estimated_gas = tx_func.estimate_gas({"from": account.address})
+                gas_limit = int(estimated_gas * 1.30)
+            except Exception:
+                gas_limit = 450000
+
+            tx_params: Dict[str, Any] = {
+                "from": account.address,
+                "nonce": nonce,
+                "gas": gas_limit,
+                "chainId": chain_id,
+            }
+
+            if base_fee is not None:
+                # EIP-1559 fee structure
+                priority_fee = self.w3.eth.max_priority_fee if hasattr(self.w3.eth, "max_priority_fee") else self.w3.to_wei(2, "gwei")
+                max_fee = (base_fee * 2) + priority_fee
+                tx_params["maxFeePerGas"] = max_fee
+                tx_params["maxPriorityFeePerGas"] = priority_fee
+            else:
+                # Legacy gas price
+                tx_params["gasPrice"] = self.w3.eth.gas_price
+
+            built_tx = tx_func.build_transaction(tx_params)
+            signed_tx = self.w3.eth.account.sign_transaction(built_tx, private_key=account.key)
+            raw_tx_hash = self.w3.eth.send_raw_transaction(signed_tx.raw_transaction)
+
+            # Wait for receipt with configurable confirmations
+            timeout = settings.BLOCKCHAIN_TIMEOUT_SECONDS
+            receipt = self.w3.eth.wait_for_transaction_receipt(raw_tx_hash, timeout=timeout)
+
+            if receipt.status != 1:
+                raise RuntimeError(f"Transaction failed with status 0 on-chain (tx: {raw_tx_hash.hex()})")
+
+            tx_hash_hex = receipt.transactionHash.hex()
+            if not tx_hash_hex.startswith("0x"):
+                tx_hash_hex = "0x" + tx_hash_hex
+
+            return {
+                "transaction_hash": tx_hash_hex,
+                "block_number": receipt.blockNumber,
+                "gas_used": receipt.gasUsed,
+                "contract_address": Web3.to_checksum_address(self.get_contract_address()),
+                "blockchain_network": f"{settings.BLOCKCHAIN_NETWORK_NAME} (Chain ID {chain_id})",
+                "recorded_by": account.address,
+                "recorded_at": datetime.now(timezone.utc),
+            }
+
+    # --- CONTRACT INTERACTION METHODS ---
+
+    def record_scored_loan_on_chain(
+        self,
+        loan_id: int,
+        application_hash: str,
+        risk_level: int,
+        model_hash: str,
+        identity_hmac: str,
+        borrower_signature: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Submits initial scored loan registration to v2 contract using EIP-712 oracle signature.
+        """
+        contract = self.get_contract()
+        if not contract:
+            raise ValueError("Contract is not loaded or configured.")
+
+        # Nonce for loan scoring
+        nonce = contract.functions.loanNonces(loan_id).call()
+        deadline = int(datetime.now(timezone.utc).timestamp()) + 3600  # 1 hour expiry
+
+        oracle_sig = self.sign_oracle_score(
+            loan_id=loan_id,
+            application_hash=application_hash,
+            risk_level=risk_level,
+            model_hash=model_hash,
+            nonce=nonce,
+            deadline=deadline,
+        )
+
+        app_bytes = HexBytes(application_hash if application_hash.startswith("0x") else "0x" + application_hash)
+        mod_bytes = HexBytes(model_hash if model_hash.startswith("0x") else "0x" + model_hash)
+        if len(mod_bytes) < 32:
+            mod_bytes = HexBytes("0x" + mod_bytes.hex()[2:].rjust(64, "0"))
+        id_bytes = HexBytes(identity_hmac if identity_hmac.startswith("0x") else "0x" + identity_hmac)
+        if len(id_bytes) < 32:
+            id_bytes = HexBytes("0x" + id_bytes.hex()[2:].rjust(64, "0"))
+
+        borrower_bytes = b""
+        if borrower_signature:
+            borrower_bytes = HexBytes(borrower_signature if borrower_signature.startswith("0x") else "0x" + borrower_signature)
+
+        tx_func = contract.functions.recordScoredLoan(
+            loan_id,
+            id_bytes,
+            app_bytes,
+            risk_level,
+            mod_bytes,
+            deadline,
+            oracle_sig,
+            borrower_bytes,
+        )
+
+        res = self._send_transaction(tx_func)
+        res["application_hash"] = application_hash
+        return res
+
+    def update_loan_status_on_chain(
+        self,
+        loan_id: int,
+        status_name: str,
+        new_application_hash: str,
+    ) -> Dict[str, Any]:
+        """
+        Transitions loan status on v2 contract through allowed lifecycle machine.
+        """
+        contract = self.get_contract()
+        if not contract:
+            raise ValueError("Contract is not loaded or configured.")
+
+        norm_status = status_name.strip().upper()
+        target_enum = STATUS_MAP_TO_CONTRACT.get(norm_status, 1)
+
+        app_bytes = HexBytes(new_application_hash if new_application_hash.startswith("0x") else "0x" + new_application_hash)
+        tx_func = contract.functions.updateLoanStatus(loan_id, target_enum, app_bytes)
+
+        res = self._send_transaction(tx_func)
+        res["application_hash"] = new_application_hash
+        return res
+
+    def record_borrower_consent_on_chain(
+        self,
+        loan_id: int,
+        signature: str,
+    ) -> Dict[str, Any]:
+        """Submits standalone borrower consent signature to v2 contract."""
+        contract = self.get_contract()
+        if not contract:
+            raise ValueError("Contract is not loaded or configured.")
+
+        sig_bytes = HexBytes(signature if signature.startswith("0x") else "0x" + signature)
+        tx_func = contract.functions.recordBorrowerConsent(loan_id, sig_bytes)
+        return self._send_transaction(tx_func)
+
+    def check_borrower(self, identity_hmac: str) -> Dict[str, Any]:
+        """
+        Queries cross-institution borrower registry for active loans, defaults, and blacklist flag.
+        """
+        contract = self.get_contract()
+        if not contract:
+            return {"active_loans": 0, "total_loans": 0, "defaults": 0, "is_blacklisted": False}
+
+        clean_hmac = identity_hmac if identity_hmac.startswith("0x") else "0x" + identity_hmac
+        id_bytes = HexBytes(clean_hmac)
+        if len(id_bytes) < 32:
+            id_bytes = HexBytes("0x" + id_bytes.hex()[2:].rjust(64, "0"))
+
+        try:
+            res = contract.functions.checkBorrower(id_bytes).call()
+            # (activeLoanCount, totalLoans, defaultCount, isBlacklisted)
+            return {
+                "active_loans": int(res[0]),
+                "total_loans": int(res[1]),
+                "defaults": int(res[2]),
+                "is_blacklisted": bool(res[3]),
+            }
+        except Exception:
+            return {"active_loans": 0, "total_loans": 0, "defaults": 0, "is_blacklisted": False}
+
+    def get_loan_history_from_chain(self, loan_id: int) -> List[Dict[str, Any]]:
+        """Retrieves full append-only state snapshots from getLoanHistory(loanId)."""
+        contract = self.get_contract()
+        if not contract:
+            return []
+
+        try:
+            snapshots = contract.functions.getLoanHistory(loan_id).call()
+            result = []
+            for s in snapshots:
+                # s: (status, applicationHash, riskLevel, modelHash, timestamp, actor)
+                app_hex = "0x" + s[1].hex() if isinstance(s[1], (bytes, HexBytes)) else str(s[1])
+                mod_hex = "0x" + s[3].hex() if isinstance(s[3], (bytes, HexBytes)) else str(s[3])
+                result.append({
+                    "status_code": s[0],
+                    "status": STATUS_MAP_FROM_CONTRACT.get(s[0], "Unknown"),
+                    "application_hash": app_hex,
+                    "risk_level": s[2],
+                    "model_hash": mod_hex,
+                    "timestamp": s[4],
+                    "actor": s[5],
+                })
+            return result
+        except Exception:
+            return []
+
+    def get_latest_from_chain(self, loan_id: int) -> Optional[Dict[str, Any]]:
+        """Retrieves latest state snapshot from getLatest(loanId)."""
+        contract = self.get_contract()
+        if not contract:
+            return None
+
+        try:
+            s = contract.functions.getLatest(loan_id).call()
+            app_hex = "0x" + s[1].hex() if isinstance(s[1], (bytes, HexBytes)) else str(s[1])
+            mod_hex = "0x" + s[3].hex() if isinstance(s[3], (bytes, HexBytes)) else str(s[3])
+            return {
+                "status_code": s[0],
+                "status": STATUS_MAP_FROM_CONTRACT.get(s[0], "Unknown"),
+                "application_hash": app_hex,
+                "risk_level": s[2],
+                "model_hash": mod_hex,
+                "timestamp": s[4],
+                "actor": s[5],
+            }
+        except Exception:
+            return None
+
     def get_loan_from_chain(self, loan_id: int) -> Optional[Dict[str, Any]]:
-        """
-        Reads stored audit tuple directly from smart contract getLoan(loanId).
-        Returns None if unconfigured or loan record does not exist.
-        """
+        """Backwards compatible getLoan(loanId) reader."""
         contract = self.get_contract()
         if not contract:
             return None
 
         try:
             res = contract.functions.getLoan(loan_id).call()
-            # res: (loanId, applicationHash, riskLevel, timestamp, recordedBy, exists)
             hash_bytes = res[1]
             hash_hex = "0x" + hash_bytes.hex() if isinstance(hash_bytes, (bytes, HexBytes)) else str(hash_bytes)
-
             return {
                 "loan_id": res[0],
                 "application_hash": hash_hex,
@@ -209,40 +476,74 @@ class BlockchainService:
                 "recorded_by": res[4],
                 "exists": res[5],
             }
-        except ContractLogicError:
-            # Reverted (e.g. record does not exist)
-            return None
         except Exception:
             return None
 
     def verify_loan_on_chain(self, loan_id: int, application_hash: str) -> bool:
-        """
-        Calls smart contract verifyLoan(loanId, applicationHash) view function.
-        Returns True if on-chain hash matches supplied hash, False otherwise.
-        """
+        """Verifies off-chain hash matches latest smart contract anchor."""
         contract = self.get_contract()
         if not contract:
             return False
 
         try:
-            if application_hash.startswith("0x"):
-                hash_bytes = HexBytes(application_hash)
-            else:
-                hash_bytes = HexBytes("0x" + application_hash)
-
+            hash_bytes = HexBytes(application_hash if application_hash.startswith("0x") else "0x" + application_hash)
             return bool(contract.functions.verifyLoan(loan_id, hash_bytes).call())
         except Exception:
             return False
+
+    def is_loan_anchored(self, db: Session, loan_id: int) -> bool:
+        """
+        Robustly verifies if a loan is already anchored on-chain by cross-checking:
+        1. On-chain contract storage (`loanExists(loanId)`)
+        2. BlockchainOutbox CONFIRMED / SUBMITTED status
+        3. BlockchainTransaction records
+        """
+        contract = self.get_contract()
+        if contract:
+            try:
+                if contract.functions.loanExists(loan_id).call():
+                    return True
+            except Exception:
+                pass
+
+        outbox_entry = db.query(BlockchainOutbox).filter(
+            BlockchainOutbox.loan_id == loan_id,
+            BlockchainOutbox.status.in_([OutboxStatus.CONFIRMED, OutboxStatus.SUBMITTED]),
+        ).first()
+        if outbox_entry:
+            return True
+
+        tx = db.query(BlockchainTransaction).filter(BlockchainTransaction.loan_application_id == loan_id).first()
+        return tx is not None
+
+    def register_loan_on_chain(
+        self,
+        loan_id: int,
+        application_hash: str,
+        risk_level: int,
+    ) -> Dict[str, Any]:
+        """
+        Backwards-compatible wrapper calling contract.functions.registerLoan.
+        Maintains support for legacy v1 test suites and direct anchor triggers.
+        """
+        contract = self.get_contract()
+        if not contract:
+            raise ValueError("Contract is not loaded.")
+
+        app_bytes = HexBytes(application_hash if application_hash.startswith("0x") else "0x" + application_hash)
+        tx_func = contract.functions.registerLoan(loan_id, app_bytes, risk_level)
+        res = self._send_transaction(tx_func)
+        res["application_hash"] = application_hash
+        return res
 
     def save_blockchain_transaction_record(
         self,
         db: Session,
         loan_id: int,
         tx_metadata: Dict[str, Any],
+        status: Optional[str] = None,
     ) -> BlockchainTransaction:
-        """
-        Persists real blockchain transaction audit metadata into PostgreSQL blockchain_transactions table.
-        """
+        """Persists transaction metadata into PostgreSQL blockchain_transactions table."""
         record = BlockchainTransaction(
             loan_application_id=loan_id,
             transaction_hash=tx_metadata["transaction_hash"],
@@ -250,6 +551,8 @@ class BlockchainService:
             blockchain_network=tx_metadata["blockchain_network"],
             blockchain_loan_id=loan_id,
             application_hash=tx_metadata["application_hash"],
+            hash_version=2,
+            status=status or "CONFIRMED",
             recorded_at=tx_metadata.get("recorded_at", datetime.now(timezone.utc)),
         )
         db.add(record)

@@ -22,6 +22,10 @@ class LoanStatus(str, enum.Enum):
     FRAUD_REVIEW = "FRAUD_REVIEW"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
+    DISBURSED = "DISBURSED"
+    REPAYING = "REPAYING"
+    DEFAULTED = "DEFAULTED"
+    CLOSED = "CLOSED"
 
 class LoanApplication(Base):
     __tablename__ = "loan_applications"
@@ -45,6 +49,9 @@ class LoanApplication(Base):
     group_id = Column(Integer, ForeignKey("groups.id", ondelete="SET NULL"), nullable=True, index=True)
 
     status = Column(Enum(LoanStatus, name="loan_status_enum"), default=LoanStatus.PENDING, nullable=False, index=True)
+    hash_version = Column(Integer, default=2, nullable=False)
+    borrower_consent_signature = Column(String(132), nullable=True)
+    borrower_wallet_address = Column(String(42), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -64,6 +71,7 @@ class LoanApplication(Base):
     group = relationship("Group", back_populates="loans")
     fraud_prediction = relationship("FraudPrediction", back_populates="loan_application", uselist=False, cascade="all, delete-orphan")
     blockchain_transactions = relationship("BlockchainTransaction", back_populates="loan_application")
+    outbox_entries = relationship("BlockchainOutbox", back_populates="loan", cascade="all, delete-orphan")
     audit_logs = relationship("AuditLog", back_populates="loan_application")
 
     @property

@@ -129,4 +129,40 @@ This document records key technical decisions, trade-offs, and rationale adopted
 - **Decision:** Critical administrative actions—blacklisting an identity or rotating the oracle scoring signer address—require two distinct approvals from accounts holding `ADMIN_ROLE` or `REVIEWER_ROLE`.
 - **Rationale:** Protects against single-key compromise or rogue administrator behavior from unilaterally modifying scoring authorities or blacklisting borrowers.
 
+---
+
+## Phase 5: Backend Blockchain Integration (Transactional Outbox & EIP-712)
+
+### 1. Versioned Salted Canonical Hashing (v1 vs v2)
+- **Decision:** Enhanced `generate_canonical_application_hash` to use HMAC-SHA256 keyed with server secret `HASH_HMAC_KEY` (version 2), incorporating loan lifecycle `status` and cryptographic `model_hash`. Maintained legacy plain SHA-256 (version 1) to allow historical transaction verification.
+- **Rationale:** Plain SHA-256 over low-entropy fields (amounts, tenures, integers) is susceptible to dictionary and rainbow table inversion. Keyed HMAC guarantees pre-image resistance while anchoring both risk model weights and lifecycle stages.
+
+### 2. Transactional Outbox Pattern for Zero-Divergence Anchoring
+- **Decision:** Implemented `blockchain_outbox` table and `BlockchainWorker`. Business changes (loan creation, status decision, disbursement, repayment, default) write outbox entries inside the identical atomic database transaction. An asynchronous background worker submits transactions, awaits receipts, and commits `CONFIRMED` states with exponential backoff ($2^{\text{attempts}}$ seconds, max 5 attempts).
+- **Rationale:** Direct synchronous RPC calls in HTTP requests cause DB/chain divergence if the EVM node stalls or HTTP timeouts occur. The outbox pattern guarantees at-least-once on-chain delivery without stalling API clients.
+
+### 3. Event-Driven Blockchain Reconciliation Engine
+- **Decision:** Created `ReconciliationService` reading `LoanStatusChanged` logs since `last_reconciled_block` (persisted in `blockchain_sync_state`). Automatically verifies that on-chain states correspond to PostgreSQL database records, marks lingering outbox rows confirmed, and flags discrepancies via `AuditLog`.
+- **Rationale:** Guarantees eventual consistency even across node crashes, network partitions, or manual on-chain interventions.
+
+### 4. Nonce Serialization & EIP-1559 Dynamic Fee Markets
+- **Decision:** Serialized transaction dispatch using a process-wide threading Lock (`_nonce_lock`), calculating dynamic EIP-1559 gas parameters (`maxFeePerGas`, `maxPriorityFeePerGas`) based on latest block base fee, with automatic fallback for legacy networks.
+- **Rationale:** High-throughput microfinance loan submissions can trigger `replacement transaction underpriced` or nonce race conditions if nonces are fetched concurrently.
+
+### 5. Dedicated EIP-712 Oracle Scoring Key Separation
+- **Decision:** Separated the transaction relayer account (`BLOCKCHAIN_PRIVATE_KEY`) from the risk scoring oracle authority (`SCORING_SIGNER_KEY`). The backend signs `RiskScore` struct hashes under EIP-712 with nonces and 1-hour deadlines before on-chain dispatch.
+- **Rationale:** Defense-in-depth: Even if a relayer or node is compromised, risk scores cannot be forged without the isolated oracle scoring key.
+
+### 6. Off-Chain Borrower Consent Cryptographic Verification
+- **Decision:** Added `GET /api/blockchain/consent-message/{loan_id}` and `POST /api/blockchain/consent/{loan_id}`. Borrowers sign an EIP-712 `BorrowerConsent` message via MetaMask, which the backend cryptographically verifies against their linked wallet before storing and passing to the contract.
+- **Rationale:** Enforces explicit, non-repudiable consent under data protection regulations (DPDP Act / GDPR) prior to credit bureau inquiry or on-chain anchoring.
+
+### 7. Cross-Institution Borrower Registry Hook
+- **Decision:** Before approving any loan, `loan_service.py` queries `contract.functions.checkBorrower(identityHash)` using the borrower's national ID HMAC. Rejects blacklisted borrowers and flags loans exceeding active loan thresholds across institutions.
+- **Rationale:** Prevents over-indebtedness and loan stacking across microfinance institutions without revealing private borrower identity.
+
+### 8. KeyProvider Abstraction & Multi-Network Profiles
+- **Decision:** Introduced `KeyProvider` interface with `EnvKeyProvider` (masking keys in string representations and logs) and documented stubs for AWS KMS and HashiCorp Vault. Configured network profiles (`anvil`, `sepolia`, `amoy`, `besu`) with block explorer transaction linking.
+- **Rationale:** Allows frictionless enterprise migration to hardware security modules (HSMs) and public testnets without code refactoring.
+
 

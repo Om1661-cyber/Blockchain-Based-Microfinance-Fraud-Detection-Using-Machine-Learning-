@@ -6,7 +6,7 @@ and generates mathematically sound individual prediction explanations.
 
 import os
 import sys
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import numpy as np
 import pandas as pd
 from sqlalchemy.orm import Session
@@ -55,10 +55,13 @@ def evaluate_loan_fraud_risk(application_dict: dict) -> FraudEvaluationResult:
 def evaluate_and_record_fraud_prediction(
     db: Session,
     loan: LoanApplication,
+    rule_flags: Optional[List[Dict[str, Any]]] = None,
+    flagged_for_manual_review: bool = False,
 ) -> FraudPrediction:
     """
     Extracts loan features, runs real ML inference via predict_fraud_risk(),
-    creates or updates the FraudPrediction database record, and persists it.
+    stores rule flags and manual review triggers, creates or updates the FraudPrediction
+    database record, and persists it.
     """
     features: Dict[str, Any] = {
         "age": loan.age,
@@ -89,6 +92,8 @@ def evaluate_and_record_fraud_prediction(
         prediction.risk_score = ml_output["risk_score"]
         prediction.risk_level = risk_level_enum
         prediction.model_version = ml_output["model_version"]
+        prediction.rule_flags = rule_flags or []
+        prediction.flagged_for_manual_review = flagged_for_manual_review
     else:
         prediction = FraudPrediction(
             loan_application_id=loan.id,
@@ -96,6 +101,8 @@ def evaluate_and_record_fraud_prediction(
             risk_score=ml_output["risk_score"],
             risk_level=risk_level_enum,
             model_version=ml_output["model_version"],
+            rule_flags=rule_flags or [],
+            flagged_for_manual_review=flagged_for_manual_review,
         )
         db.add(prediction)
 

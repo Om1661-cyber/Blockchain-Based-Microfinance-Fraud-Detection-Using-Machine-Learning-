@@ -33,3 +33,30 @@ This document records key technical decisions, trade-offs, and rationale adopted
 ### 5. Deployment Script Private Key Sanitization
 - **Decision:** Updated `blockchain/deploy.py` to read the deployer private key from `BLOCKCHAIN_PRIVATE_KEY`. Anvil's default development key is only allowed if `ENVIRONMENT=development` and Chain ID is `31337`.
 - **Rationale:** Prevents accidental leakage of private keys or deployment of test credentials to public networks.
+
+---
+
+## Phase 2: Borrower Identity (KYC), Server-Side History & Rules Engine
+
+### 1. Server-Side Derivation of Credit History
+- **Decision:** Completely stripped self-reported history inputs (`credit_score`, `previous_defaults`, `existing_loans`, `recent_applications`, `repayment_history`) from the borrower loan submission schema (`LoanApplicationCreate`) and the React UI form (`ApplyLoan.jsx`). Introduced `history_service.py` to derive these attributes server-side across all historical loan records and repayments for the authenticated borrower.
+- **Rationale:** Self-reported credit scores and past defaults in fraud detection systems create massive moral hazard and render ML inference useless. Computing these directly from platform history guarantees integrity.
+
+### 2. Borrower KYC and Identity Deduplication
+- **Decision:** Implemented `borrower_profiles` table with field-level Fernet encryption for full name and phone number at rest. Created a one-way deterministic HMAC-SHA256 hash (`national_id_hmac`) with unique index to block multi-account fraud without storing raw national identifiers.
+- **Rationale:** Satisfies privacy mandates (India DPDP Act / GDPR) by avoiding raw PII storage, while providing strict Sybil and multi-account identity collision prevention.
+
+### 3. Deterministic Rule-Based Fraud Signals
+- **Decision:** Created `fraud_rules.py` running five core heuristic detectors in parallel with the ML pipeline:
+  - `SHARED_IDENTITY_OR_PHONE` (HIGH)
+  - `APPLICATION_VELOCITY_7D` / `30D` / `90D` (HIGH / MEDIUM)
+  - `LOAN_TO_INCOME_EXCESS` (>12x) (HIGH)
+  - `REPEATED_HIGH_RISK_REJECTIONS` (HIGH)
+  - `SUDDEN_INCOME_CHANGE` (>100% jump) (MEDIUM)
+  Any triggered HIGH severity flag sets `flagged_for_manual_review = True` and forces triage status to `MANUAL_REVIEW` or `FRAUD_REVIEW`.
+- **Rationale:** Combines deterministic business invariants with statistical ML inference. Statistical models alone can miss sudden shifts or extreme outliers that rules catch trivially.
+
+### 4. Group Lending Infrastructure
+- **Decision:** Added `groups` and `group_members` tables and REST endpoints supporting cooperative peer-guarantee lending circles, with optional `group_id` linkage on loan applications.
+- **Rationale:** Core microfinance tenet (Joint Liability Groups / Grameen model), allowing community peer enforcement and collective credit history tracking.
+

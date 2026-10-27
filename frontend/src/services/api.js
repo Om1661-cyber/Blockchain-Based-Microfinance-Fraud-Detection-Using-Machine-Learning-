@@ -127,6 +127,48 @@ export const blockchainApi = {
     const response = await api.post(`/api/blockchain/register/${loanId}`);
     return response.data;
   },
+// KYC Identity Verification Endpoints
+export const kycApi = {
+  submitKYC: async (kycData) => {
+    const response = await api.post('/api/kyc/', kycData);
+    return response.data;
+  },
+  getMyKYC: async () => {
+    const response = await api.get('/api/kyc/me');
+    return response.data;
+  },
+  getPending: async () => {
+    const response = await api.get('/api/kyc/pending');
+    return response.data;
+  },
+  verifyKYC: async (profileId) => {
+    const response = await api.patch(`/api/kyc/${profileId}/verify`);
+    return response.data;
+  },
+  rejectKYC: async (profileId, reason) => {
+    const response = await api.patch(`/api/kyc/${profileId}/reject`, { reason });
+    return response.data;
+  },
+};
+
+// Group Lending Endpoints
+export const groupApi = {
+  createGroup: async (groupData) => {
+    const response = await api.post('/api/groups/', groupData);
+    return response.data;
+  },
+  addMember: async (groupId, userId) => {
+    const response = await api.post(`/api/groups/${groupId}/members`, { user_id: userId });
+    return response.data;
+  },
+  getGroup: async (groupId) => {
+    const response = await api.get(`/api/groups/${groupId}`);
+    return response.data;
+  },
+  listGroups: async () => {
+    const response = await api.get('/api/groups/');
+    return response.data;
+  },
 };
 
 export default api;

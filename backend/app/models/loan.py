@@ -41,6 +41,9 @@ class LoanApplication(Base):
     recent_applications = Column(Integer, default=0, nullable=False)
     repayment_history = Column(String(50), nullable=False)
     
+    purpose = Column(String(100), default="Business Expansion", nullable=False)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="SET NULL"), nullable=True, index=True)
+
     status = Column(Enum(LoanStatus, name="loan_status_enum"), default=LoanStatus.PENDING, nullable=False, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
@@ -58,6 +61,7 @@ class LoanApplication(Base):
 
     # Relationships
     user = relationship("User", back_populates="loan_applications")
+    group = relationship("Group", back_populates="loans")
     fraud_prediction = relationship("FraudPrediction", back_populates="loan_application", uselist=False, cascade="all, delete-orphan")
     blockchain_transactions = relationship("BlockchainTransaction", back_populates="loan_application")
     audit_logs = relationship("AuditLog", back_populates="loan_application")

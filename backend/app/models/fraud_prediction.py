@@ -10,6 +10,8 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Enum,
+    Boolean,
+    JSON,
     CheckConstraint,
 )
 from sqlalchemy.orm import relationship
@@ -35,6 +37,8 @@ class FraudPrediction(Base):
     risk_score = Column(Float, nullable=False)  # 0 to 100
     risk_level = Column(Enum(RiskLevel, name="risk_level_enum"), nullable=False, index=True)
     model_version = Column(String(50), default="fraud-model-v1", nullable=False)
+    rule_flags = Column(JSON, nullable=True, default=list)
+    flagged_for_manual_review = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
     __table_args__ = (

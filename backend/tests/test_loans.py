@@ -2,11 +2,11 @@
 Loan Application Submission & ML Evaluation Test Suite
 ======================================================
 Tests all requirements for loan application submission:
-1. Valid borrower loan submission
+1. Valid borrower loan submission (without borrower-entered credit history)
 2. Missing authentication rejection (401)
 3. Invalid payload rejection (422)
 4. Invalid numeric values (e.g. negative income, age < 18)
-5. Invalid credit score range (< 300 or > 850)
+5. Server-derived credit score and history verification
 6. Database insertion into loan_applications
 7. Automated ML fraud prediction creation into fraud_predictions
 8. Response schema completeness (contains id, risk score, fraud prob)
@@ -29,6 +29,7 @@ from app.database.database import SessionLocal
 from app.models.user import User, UserRole
 from app.models.loan import LoanApplication, LoanStatus
 from app.models.fraud_prediction import FraudPrediction, RiskLevel
+from app.models.borrower_profile import BorrowerProfile, KYCStatus
 from app.core.security import create_access_token
 
 client = TestClient(app)
@@ -55,6 +56,7 @@ def setup_users(db_session):
             role=UserRole.BORROWER,
         )
         db_session.add(b1)
+        db_session.flush()
 
     # Borrower 2
     b2 = db_session.query(User).filter(User.email == "test_borrower_2@example.com").first()
@@ -66,6 +68,7 @@ def setup_users(db_session):
             role=UserRole.BORROWER,
         )
         db_session.add(b2)
+        db_session.flush()
 
     # Admin
     adm = db_session.query(User).filter(User.email == "test_loan_admin@example.com").first()
@@ -77,6 +80,37 @@ def setup_users(db_session):
             role=UserRole.ADMIN,
         )
         db_session.add(adm)
+        db_session.flush()
+
+    # Ensure b1 has a VERIFIED KYC profile
+    p1 = db_session.query(BorrowerProfile).filter(BorrowerProfile.user_id == b1.id).first()
+    if not p1:
+        p1 = BorrowerProfile(
+            user_id=b1.id,
+            full_name_encrypted="enc_name_b1",
+            phone_encrypted="enc_phone_b1",
+            phone_hash="phone_hash_b1",
+            national_id_hmac="id_hmac_b1",
+            kyc_status=KYCStatus.VERIFIED,
+        )
+        db_session.add(p1)
+    else:
+        p1.kyc_status = KYCStatus.VERIFIED
+
+    # Ensure b2 has a VERIFIED KYC profile
+    p2 = db_session.query(BorrowerProfile).filter(BorrowerProfile.user_id == b2.id).first()
+    if not p2:
+        p2 = BorrowerProfile(
+            user_id=b2.id,
+            full_name_encrypted="enc_name_b2",
+            phone_encrypted="enc_phone_b2",
+            phone_hash="phone_hash_b2",
+            national_id_hmac="id_hmac_b2",
+            kyc_status=KYCStatus.VERIFIED,
+        )
+        db_session.add(p2)
+    else:
+        p2.kyc_status = KYCStatus.VERIFIED
 
     db_session.commit()
     db_session.refresh(b1)
@@ -92,13 +126,9 @@ def test_01_missing_authentication_rejected():
         "age": 30,
         "loan_amount": 25000.0,
         "loan_duration_months": 12,
+        "purpose": "Business Expansion",
         "monthly_income": 20000.0,
         "employment_type": "Salaried",
-        "existing_loans": 0,
-        "previous_defaults": 0,
-        "credit_score": 720,
-        "recent_applications": 0,
-        "repayment_history": "Good",
     }
     res = client.post("/api/loans/", json=payload)
     assert res.status_code == 401
@@ -114,10 +144,9 @@ def test_02_invalid_payload_validation(setup_users):
         "age": 16,
         "loan_amount": 25000.0,
         "loan_duration_months": 12,
+        "purpose": "Business Expansion",
         "monthly_income": 20000.0,
         "employment_type": "Salaried",
-        "credit_score": 720,
-        "repayment_history": "Good",
     }
     res = client.post("/api/loans/", json=invalid_age, headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 422
@@ -127,25 +156,23 @@ def test_02_invalid_payload_validation(setup_users):
         "age": 28,
         "loan_amount": 25000.0,
         "loan_duration_months": 12,
+        "purpose": "Business Expansion",
         "monthly_income": -5000.0,
         "employment_type": "Salaried",
-        "credit_score": 720,
-        "repayment_history": "Good",
     }
     res2 = client.post("/api/loans/", json=invalid_income, headers={"Authorization": f"Bearer {token}"})
     assert res2.status_code == 422
 
-    # Credit score > 850
-    invalid_score = {
+    # Negative loan amount
+    invalid_amount = {
         "age": 28,
-        "loan_amount": 25000.0,
+        "loan_amount": -1000.0,
         "loan_duration_months": 12,
+        "purpose": "Business Expansion",
         "monthly_income": 20000.0,
         "employment_type": "Salaried",
-        "credit_score": 950,
-        "repayment_history": "Good",
     }
-    res3 = client.post("/api/loans/", json=invalid_score, headers={"Authorization": f"Bearer {token}"})
+    res3 = client.post("/api/loans/", json=invalid_amount, headers={"Authorization": f"Bearer {token}"})
     assert res3.status_code == 422
 
 
@@ -154,17 +181,14 @@ def test_03_successful_loan_submission_and_ml_prediction(setup_users, db_session
     b1 = setup_users["b1"]
     token = create_access_token(subject=b1.id, role="BORROWER")
 
+    # Borrower only supplies basic demographic and loan parameters
     payload = {
         "age": 32,
         "loan_amount": 50000.0,
         "loan_duration_months": 12,
+        "purpose": "Dairy Equipment",
         "monthly_income": 28000.0,
         "employment_type": "Self-Employed",
-        "existing_loans": 1,
-        "previous_defaults": 0,
-        "credit_score": 710,
-        "recent_applications": 0,
-        "repayment_history": "Good",
     }
 
     res = client.post(
@@ -181,7 +205,15 @@ def test_03_successful_loan_submission_and_ml_prediction(setup_users, db_session
     assert data["user_id"] == b1.id
     assert data["loan_amount"] == 50000.0
     assert data["monthly_income"] == 28000.0
+    assert data["purpose"] == "Dairy Equipment"
     assert data["status"] in ["APPROVED_FOR_PROCESSING", "MANUAL_REVIEW", "FRAUD_REVIEW", "PENDING"]
+
+    # Verify credit history fields were computed server-side
+    assert "credit_score" in data
+    assert 300 <= data["credit_score"] <= 850
+    assert "repayment_history" in data
+    assert "previous_defaults" in data
+    assert "existing_loans" in data
 
     # Verify fraud prediction was created and attached
     assert "fraud_prediction" in data
@@ -219,13 +251,9 @@ def test_04_get_loan_by_id_and_ownership_isolation(setup_users):
         "age": 40,
         "loan_amount": 30000.0,
         "loan_duration_months": 12,
+        "purpose": "Business Expansion",
         "monthly_income": 35000.0,
         "employment_type": "Salaried",
-        "existing_loans": 0,
-        "previous_defaults": 0,
-        "credit_score": 750,
-        "recent_applications": 0,
-        "repayment_history": "Excellent",
     }
     create_res = client.post(
         "/api/loans/",
@@ -276,7 +304,6 @@ def test_06_fraud_prediction_endpoint(setup_users):
     b1 = setup_users["b1"]
     token_b1 = create_access_token(subject=b1.id, role="BORROWER")
 
-    # Get one of B1's loans
     loans_res = client.get("/api/loans/", headers={"Authorization": f"Bearer {token_b1}"})
     assert loans_res.status_code == 200
     loan_id = loans_res.json()[0]["id"]

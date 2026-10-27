@@ -5,6 +5,8 @@ from app.models.loan import LoanApplication, LoanStatus
 from app.models.fraud_prediction import FraudPrediction, RiskLevel
 from app.models.blockchain_transaction import BlockchainTransaction
 from app.models.audit_log import AuditLog
+from app.models.borrower_profile import BorrowerProfile, KYCStatus
+from app.models.group import Group, GroupMember
 
 __all__ = [
     "User",
@@ -15,4 +17,8 @@ __all__ = [
     "RiskLevel",
     "BlockchainTransaction",
     "AuditLog",
+    "BorrowerProfile",
+    "KYCStatus",
+    "Group",
+    "GroupMember",
 ]

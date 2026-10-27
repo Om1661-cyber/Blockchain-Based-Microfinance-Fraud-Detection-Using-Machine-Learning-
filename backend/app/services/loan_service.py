@@ -15,62 +15,96 @@ from app.schemas.loan import LoanApplicationCreate
 from app.services.fraud_service import evaluate_and_record_fraud_prediction
 
 
+from app.services.kyc_service import kyc_service
+from app.services.history_service import history_service
+from app.services.fraud_rules import fraud_rules_engine
+
+
 def create_loan_application(
     db: Session,
     user: User,
     loan_in: LoanApplicationCreate,
 ) -> LoanApplication:
     """
-    Creates a new microfinance loan application in PostgreSQL, executes
-    real Phase 3 machine learning fraud risk inference, links the fraud prediction,
-    assigns the appropriate initial review status, and writes an audit log entry.
-    
+    Creates a new microfinance loan application in PostgreSQL.
+    Strictly verifies borrower KYC, derives risk history server-side from internal records,
+    evaluates rule-based signals, executes ML inference, and writes an audit log entry.
     All operations are committed in a single atomic database transaction.
     """
     try:
-        # 1. Initialize LoanApplication entity
+        # 1. Enforce KYC Verification Requirement
+        profile = kyc_service.get_profile_by_user_id(db, user.id)
+        kyc_status_str = getattr(profile.kyc_status, "value", str(profile.kyc_status)) if profile else "NONE"
+        if not profile or kyc_status_str != "VERIFIED":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="KYC verification is required before submitting a loan application.",
+            )
+
+        # 2. Derive authoritative credit and inquiry history server-side
+        history = history_service.derive_borrower_history(db, user.id)
+
+        # 3. Initialize LoanApplication entity
         loan = LoanApplication(
             user_id=user.id,
             age=loan_in.age,
             loan_amount=loan_in.loan_amount,
             loan_duration_months=loan_in.loan_duration_months,
+            purpose=loan_in.purpose.strip() if loan_in.purpose else "Business Expansion",
             monthly_income=loan_in.monthly_income,
             employment_type=loan_in.employment_type.strip(),
-            existing_loans=loan_in.existing_loans,
-            previous_defaults=loan_in.previous_defaults,
-            credit_score=loan_in.credit_score,
-            recent_applications=loan_in.recent_applications,
-            repayment_history=loan_in.repayment_history.strip(),
+            existing_loans=history["existing_loans"],
+            previous_defaults=history["previous_defaults"],
+            credit_score=history["credit_score"],
+            recent_applications=history["recent_applications"],
+            repayment_history=history["repayment_history"],
+            group_id=loan_in.group_id,
             status=LoanStatus.PENDING,
         )
         db.add(loan)
         db.flush()  # Flush to generate loan.id for foreign key reference
 
-        # 2. Execute ML model fraud prediction and link to loan
-        prediction = evaluate_and_record_fraud_prediction(db, loan)
+        # 4. Evaluate rule-based fraud signals
+        rule_flags = fraud_rules_engine.evaluate_rules(
+            db=db,
+            user_id=user.id,
+            loan_amount=loan.loan_amount,
+            monthly_income=loan.monthly_income,
+            profile=profile,
+        )
+        has_high_rule = fraud_rules_engine.has_high_severity(rule_flags)
 
-        # 3. Update loan status based on ML risk classification
+        # 5. Execute ML model fraud prediction and record prediction with rule flags
+        prediction = evaluate_and_record_fraud_prediction(
+            db=db,
+            loan=loan,
+            rule_flags=rule_flags,
+            flagged_for_manual_review=has_high_rule,
+        )
+
+        # 6. Update loan status based on ML risk classification and rule triggers
         risk_str = prediction.risk_level.value if hasattr(prediction.risk_level, "value") else str(prediction.risk_level)
-        if risk_str == "HIGH":
-            loan.status = LoanStatus.FRAUD_REVIEW
+        if risk_str == "HIGH" or has_high_rule:
+            loan.status = LoanStatus.FRAUD_REVIEW if risk_str == "HIGH" else LoanStatus.MANUAL_REVIEW
         elif risk_str == "MEDIUM":
             loan.status = LoanStatus.MANUAL_REVIEW
         elif risk_str == "LOW":
             loan.status = LoanStatus.APPROVED_FOR_PROCESSING
 
-        # 4. Write audit log entry
+        # 7. Write audit log entry
         audit_entry = AuditLog(
             user_id=user.id,
             loan_application_id=loan.id,
             action="LOAN_SUBMITTED",
             description=(
                 f"Loan #{loan.id} submitted for ₹{loan.loan_amount:,.2f} "
-                f"by {user.email}. ML Risk Tier: {risk_str} (Score: {prediction.risk_score:.1f}, Prob: {prediction.fraud_probability:.4f})"
+                f"by {user.email}. ML Risk Tier: {risk_str} (Score: {prediction.risk_score:.1f}, Prob: {prediction.fraud_probability:.4f}). "
+                f"Rule Flags Triggered: {len(rule_flags)}"
             ),
         )
         db.add(audit_entry)
 
-        # 5. Commit all changes atomically
+        # 8. Commit all changes atomically
         db.commit()
         db.refresh(loan)
         return loan

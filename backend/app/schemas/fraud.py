@@ -1,7 +1,7 @@
 """Fraud Prediction & Explainability Pydantic Schemas"""
 
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict
 from app.models.fraud_prediction import RiskLevel
 
@@ -13,6 +13,8 @@ class FraudPredictionResponse(BaseModel):
     risk_score: float
     risk_level: RiskLevel
     model_version: str
+    rule_flags: Optional[List[Dict[str, Any]]] = None
+    flagged_for_manual_review: bool = False
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

@@ -95,3 +95,8 @@ def require_role(*allowed_roles: Union[UserRole, str]):
         return current_user
 
     return role_checker
+
+
+def get_current_admin_user(current_user: User = Depends(require_role(UserRole.ADMIN))) -> User:
+    """Dependency that ensures the authenticated user is an ADMIN."""
+    return current_user

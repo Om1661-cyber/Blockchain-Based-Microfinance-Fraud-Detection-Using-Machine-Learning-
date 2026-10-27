@@ -1,92 +1,102 @@
-# REST API Specifications
+# REST API Reference & Endpoint Specifications
 
-The FastAPI backend exposes interactive OpenAPI / Swagger documentation at `http://localhost:8000/docs` and ReDoc at `http://localhost:8000/redoc`.
-
----
-
-## 1. Authentication (`/api/auth`)
-
-- **`POST /api/auth/register`**
-  - **Summary**: Register borrower account with bcrypt password hashing (strictly defaults to `BORROWER`).
-  - **Auth**: Public.
-  - **Status**: `201 Created`
-- **`POST /api/auth/login`**
-  - **Summary**: Authenticate email and password; returns signed PyJWT access token.
-  - **Auth**: Public.
-  - **Status**: `200 OK`
-- **`GET /api/auth/me`**
-  - **Summary**: Retrieve current authenticated profile. Never exposes password hashes.
-  - **Auth**: Bearer JWT (`BORROWER` or `ADMIN`).
-  - **Status**: `200 OK`
-- **`GET /api/auth/admin-check`**
-  - **Summary**: Role check verifying administrative privileges (returns `403 Forbidden` for borrowers).
-  - **Auth**: Bearer JWT (`ADMIN`).
-  - **Status**: `200 OK`
+The JanSeva FastAPI application exposes OpenAPI 3.1 documentation at `/docs` (Swagger UI) and `/redoc` (ReDoc).
 
 ---
 
-## 2. Loan Management (`/api/loans`)
+## 1. Authentication & Session Security (`/api/auth`)
 
-- **`POST /api/loans/`**
-  - **Summary**: Submit loan application, execute automated ML fraud risk scoring, set review status, and log audit record.
-  - **Auth**: Bearer JWT (`BORROWER`).
-  - **Status**: `201 Created`
-- **`GET /api/loans/`**
-  - **Summary**: List applications (filtered to current user for borrowers; all platform applications for admins).
-  - **Auth**: Bearer JWT.
-  - **Status**: `200 OK`
-- **`GET /api/loans/{loan_id}`**
-  - **Summary**: Retrieve detailed loan record by ID.
-  - **Auth**: Loan owner (`BORROWER`) or `ADMIN`.
-  - **Status**: `200 OK` / `403 Forbidden` / `404 Not Found`
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `POST` | `/api/auth/register` | Public | Register new user account (defaults to `BORROWER`). |
+| `POST` | `/api/auth/login` | Public | Authenticate with email/password; returns short-lived JWT access token and rotating refresh token cookie. Account locks after 5 consecutive failed attempts. |
+| `POST` | `/api/auth/refresh` | Public | Rotate refresh token, emitting new access/refresh pair with replay-attack detection. |
+| `GET` | `/api/auth/me` | Authenticated | Retrieve authenticated user profile with role and verification flags. |
+| `POST` | `/api/auth/password` | Authenticated | Update user password with complexity validation. |
 
 ---
 
-## 3. Fraud Prediction & Explainability (`/api/fraud`)
+## 2. Customer Due Diligence & KYC (`/api/kyc`)
 
-- **`GET /api/fraud/{loan_id}`**
-  - **Summary**: Retrieve fraud probability (0–1), risk score (0–100), risk tier (`LOW`, `MEDIUM`, `HIGH`), and model version.
-  - **Auth**: Loan owner or `ADMIN`.
-  - **Status**: `200 OK`
-- **`GET /api/fraud/{loan_id}/explain`**
-  - **Summary**: Retrieve transparent individual feature-level prediction explanation. Calculates per-feature log-odds contributions, model intercept, top positive risk drivers, top risk mitigators, and academic notices.
-  - **Auth**: Loan owner or `ADMIN`.
-  - **Status**: `200 OK`
-- **`POST /api/fraud/predict/{loan_id}`**
-  - **Summary**: Trigger or refresh ML inference for a loan application using the trained model pipeline.
-  - **Auth**: Bearer JWT (`ADMIN`).
-  - **Status**: `200 OK`
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `POST` | `/api/kyc/submit` | `BORROWER` | Submit encrypted personal KYC identity data (Aadhaar/PAN encrypted via AES-256-GCM; blind index HMAC generated). |
+| `GET` | `/api/kyc/me` | `BORROWER` | Fetch current borrower KYC submission status and verification badge. |
+| `GET` | `/api/kyc/pending` | `LOAN_OFFICER`, `ADMIN` | Retrieve queue of pending KYC verifications awaiting manual review. |
+| `POST` | `/api/kyc/verify/{user_id}` | `LOAN_OFFICER`, `ADMIN` | Approve or reject KYC profile. Sets `kyc_verified_by` (activating Separation of Duties lock). |
 
 ---
 
-## 4. Blockchain & Audit Verification (`/api/blockchain`)
+## 3. Loan Lifecycle & State Machine (`/api/loans`)
 
-- **`GET /api/blockchain/status`**
-  - **Summary**: Connectivity and contract deployment status for the local Anvil EVM node (`http://127.0.0.1:8545`).
-  - **Auth**: Public.
-  - **Status**: `200 OK`
-- **`POST /api/blockchain/register/{loan_id}`**
-  - **Summary**: Compute deterministic 32-byte SHA-256 canonical hash, submit signed `registerLoan` transaction to `MicrofinanceLoanRegistry` smart contract, wait for receipt, and record metadata into `blockchain_transactions`.
-  - **Auth**: Bearer JWT (`ADMIN`).
-  - **Status**: `201 Created` / `400 Bad Request` (already registered) / `503 Service Unavailable`
-- **`GET /api/blockchain/{loan_id}`**
-  - **Summary**: Retrieve on-chain transaction hash, contract address, block timestamp, and recorded hash.
-  - **Auth**: Loan owner or `ADMIN`.
-  - **Status**: `200 OK`
-- **`GET /api/blockchain/verify/{loan_id}`**
-  - **Summary**: Recompute off-chain SHA-256 hash from PostgreSQL and cryptographically verify against the immutable hash anchored on the smart contract. Returns `verified=true` on exact match, or `verified=false` with tamper detection alert on mismatch.
-  - **Auth**: Loan owner or `ADMIN`.
-  - **Status**: `200 OK`
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `POST` | `/api/loans` | `BORROWER` | Submit new loan application. Automatically executes ML scoring, Isolation Forest anomaly checks, financial rule calculations, and outbox enqueue. |
+| `GET` | `/api/loans` | Authenticated | List loans. Filtered to owned loans for borrowers; full portfolio for officers/auditors/admins. Supports `status` filter query. |
+| `GET` | `/api/loans/{id}` | Owner, Staff | Fetch complete loan details including ML predictions and lifecycle timestamps. |
+| `POST` | `/api/loans/{id}/decision` | `LOAN_OFFICER`, `ADMIN` | Record underwriter decision (`APPROVED` or `REJECTED`). **Enforces Separation of Duties**: 403 Forbidden if officer verified applicant KYC. |
+| `POST` | `/api/loans/{id}/disburse` | `LOAN_OFFICER`, `ADMIN` | Transition approved loan to `DISBURSED` state. |
+| `POST` | `/api/loans/{id}/close` | `LOAN_OFFICER`, `ADMIN` | Transition active loan to `CLOSED` or `DEFAULTED`. |
 
 ---
 
-## 5. Administrative Controls (`/api/admin`)
+## 4. Fraud Intelligence & Explainability (`/api/fraud`)
 
-- **`GET /api/admin/metrics`**
-  - **Summary**: Retrieve real aggregated PostgreSQL statistics: total applications, status breakdown (`PENDING`, `MANUAL_REVIEW`, `FRAUD_REVIEW`, `APPROVED_FOR_PROCESSING`, `APPROVED`, `REJECTED`), ML risk classification distribution (`LOW`, `MEDIUM`, `HIGH`), and number of blockchain-anchored applications.
-  - **Auth**: Bearer JWT (`ADMIN`).
-  - **Status**: `200 OK`
-- **`PATCH /api/admin/loans/{loan_id}/decision`**
-  - **Summary**: Make administrative review decision on a loan application (`APPROVED`, `REJECTED`, or `MANUAL_REVIEW`). Enforces status transition guards (cannot alter finalized decisions), records an audit log entry with administrator identity and review remarks, and preserves borrower ownership.
-  - **Auth**: Bearer JWT (`ADMIN`).
-  - **Status**: `200 OK` / `400 Bad Request` / `404 Not Found`
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `GET` | `/api/fraud/{loan_id}` | Owner, Staff | Fetch calibrated risk score (0-100), probability (0.0-1.0), and anomaly detection flags. |
+| `GET` | `/api/fraud/{loan_id}/explain` | Owner, Staff | Compute transparent feature-level attributions, top risk factors, and mitigators. |
+| `GET` | `/api/fraud/fairness` | `AUDITOR`, `REGULATOR`, `ADMIN` | Run demographic parity and disparate impact analysis across protected applicant categories. |
+
+---
+
+## 5. Joint-Liability Self-Help Groups (`/api/groups`)
+
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `POST` | `/api/groups/create` | `BORROWER`, Staff | Create new Self-Help Group (SHG) joint-liability circle. |
+| `POST` | `/api/groups/join` | `BORROWER` | Join existing SHG by group ID. |
+| `GET` | `/api/groups/my` | `BORROWER` | View active group membership, co-borrowers, and joint credit score. |
+| `GET` | `/api/groups/{id}` | Staff, Member | Inspect group profile and member repayment histories. |
+
+---
+
+## 6. Blockchain Audit & Cryptographic Anchoring (`/api/blockchain`)
+
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `GET` | `/api/blockchain/verify/{loan_id}` | Authenticated | Cryptographically verify off-chain loan record against immutable smart contract hash. |
+| `GET` | `/api/blockchain/history/{loan_id}` | Authenticated | Query on-chain `getLoanHistory(loanId)` returning complete append-only snapshot array. |
+| `GET` | `/api/blockchain/consent-message/{loan_id}`| Owner, Admin | Get EIP-712 typed data struct for MetaMask `eth_signTypedData_v4`. |
+| `POST` | `/api/blockchain/consent/{loan_id}` | Owner, Admin | Submit borrower's EIP-712 signature; verified via `ecrecover` and anchored on-chain. |
+| `GET` | `/api/blockchain/borrower-check/{user_id}` | Staff | Query cross-institution on-chain borrower registry for active loans across all MFIs. |
+| `POST` | `/api/blockchain/reconcile` | `AUDITOR`, `ADMIN` | Trigger event reconciliation pass comparing smart contract logs with local database. |
+
+---
+
+## 7. Compliance Audit Logs (`/api/audit`)
+
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `GET` | `/api/audit/logs` | `AUDITOR`, `REGULATOR`, `ADMIN` | Stream paginated, filterable audit trail logs with severity levels and actor IDs. |
+| `GET` | `/api/audit/logs/{loan_id}` | Staff | Fetch specific audit logs associated with a given loan ID. |
+
+---
+
+## 8. India DPDP Act 2023 & GDPR Privacy (`/api/privacy`)
+
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `POST` | `/api/privacy/consent` | `BORROWER` | Register or update granular statutory consent agreements. |
+| `GET` | `/api/privacy/export` | `BORROWER` | Export machine-readable JSON data archive (Right to Data Portability). |
+| `POST` | `/api/privacy/anonymize` | `BORROWER` | Execute cryptographically sound personal data erasure (Right to Erasure). |
+
+---
+
+## 9. Observability & System Probes
+
+| Method | Endpoint | Access | Summary |
+|---|---|---|---|
+| `GET` | `/health` | Public | Lightweight liveness probe returning `{"status": "ok"}`. |
+| `GET` | `/ready` | Public | Deep readiness probe checking PostgreSQL, EVM RPC, and ML pipeline health. |
+| `GET` | `/metrics` | Public / Monitor | Scrapes Prometheus operational counters and histograms. |

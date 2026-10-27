@@ -1,0 +1,117 @@
+name: CI / Production Quality Gate
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-test:
+    name: Backend Test Suite & Security Lint
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install flake8 pytest-cov
+
+      - name: Static Security & Syntax Linting
+        run: |
+          flake8 backend/app --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 backend/app --count --exit-zero --max-complexity=15 --max-line-length=127 --statistics
+
+      - name: Run Backend Pytest Suite
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test_db
+          ENVIRONMENT: testing
+          JWT_SECRET_KEY: test_secret_key_minimum_thirty_two_chars_long
+          PII_ENCRYPTION_KEY: test_32_character_encryption_key!
+          HMAC_PEPPER: test_hmac_pepper_for_testing
+          BLOCKCHAIN_RPC_URL: http://localhost:8545
+          BLOCKCHAIN_CHAIN_ID: 31337
+          BLOCKCHAIN_CONTRACT_ADDRESS: 0x9d4454B023096f34B160D6B654540c56A1F81688
+        run: |
+          cd backend
+          pytest tests -v --durations=10
+
+  smart-contract-test:
+    name: EVM Smart Contract Tests (Foundry)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: nightly
+
+      - name: Compile and Test Smart Contracts
+        run: |
+          cd blockchain
+          forge --version
+          forge test -vvv --gas-report
+
+  frontend-test:
+    name: Frontend Vitest Suite & Production Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Frontend Dependencies
+        run: |
+          cd frontend
+          npm ci
+
+      - name: Run Unit & Component Tests
+        run: |
+          cd frontend
+          npm test
+
+      - name: Validate Production Build
+        run: |
+          cd frontend
+          npm run build

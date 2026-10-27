@@ -1,262 +1,210 @@
-# Blockchain-Based Microfinance Fraud Detection Using Machine Learning and Smart Contracts
+# JanSeva: Production-Grade Microfinance Fraud Detection & Blockchain Audit Platform
 
-A comprehensive full-stack prototype platform that combines **Machine Learning-driven fraud detection & explainability** with an **Ethereum/Solidity smart contract audit layer** for immutable, tamper-evident loan records and cryptographic data verification.
-
----
-
-> ### ⚠️ Academic & Prototype Notice
-> - **Machine Learning:** The risk and fraud detection models are trained and evaluated on synthetic microfinance datasets designed for system demonstration and prototyping.
-> - **Explainability Notice:** Feature contributions reflect model log-odds sensitivity and statistical associations in the training data; they do not represent causal proof of real-world borrower fraud. Model probabilities are generated from prototype data and are not independently calibrated against external credit bureau distributions.
-> - **Data Privacy & On-Chain Security:** To prevent exposure of personally identifiable information (PII) or sensitive banking details, **no personal or financial data is ever stored on the blockchain ledger**. Only a deterministic 32-byte SHA-256 canonical hash, high-level categorical risk tier (`0=LOW`, `1=MEDIUM`, `2=HIGH`), timestamp, and authorized recorder address are anchored on-chain.
+A full-stack, enterprise-grade microfinance lending platform combining **Explainable Machine Learning fraud risk inference**, an **EVM smart contract audit trail**, **Joint-Liability Self-Help Lending Groups (SHGs)**, **India DPDP Act 2023 compliance**, and **strict Separation of Duties underwriting governance**.
 
 ---
 
-## 1. System Overview & Key Features
+## 1. System Architecture
 
-- **Automated ML Fraud Inference:** Real-time credit risk scoring and fraud probability estimation (Logistic Regression pipeline with median/most-frequent imputation, standard scaling, and one-hot encoding) based on loan parameters, borrower demographics, past defaults, inquiry velocity, and repayment track records.
-- **Individual Prediction Explainability:** Transparent linear log-odds decomposition ($z = \beta_0 + \sum \beta_j x_j$) calculating exact positive risk drivers and negative risk mitigating factors for every individual loan application.
-- **Admin Review & Decision Workflow:** Full administrative workflow enabling authenticated administrators to review applications, inspect feature explainability drivers, and record decisions (`APPROVED`, `REJECTED`, `MANUAL_REVIEW`) with status transition safeguards and automated audit logging.
-- **Real-Time PostgreSQL Platform Metrics:** Aggregated database counts for platform loan applications, review queues, approved/rejected counts, risk tier distributions, and blockchain-anchored volumes.
-- **Solidity Smart Contract Audit Ledger (`MicrofinanceLoanRegistry.sol`):** Anchors immutable cryptographic fingerprints of loan applications onto an Ethereum Virtual Machine (EVM) blockchain.
-- **Cryptographic Tamper Detection:** Generates a deterministic canonical SHA-256 hash from off-chain PostgreSQL data and cross-checks it against the smart contract anchor in real-time, detecting retroactive database alterations.
-- **Role-Based Access Control (RBAC):**
-  - **Borrower Portal:** Submit microfinance loan applications, track review status, view individual risk evaluations & feature explanations, and verify blockchain audit integrity.
-  - **Admin Dashboard:** Platform-wide loan monitoring, real-time metrics, review decisions, Anvil EVM blockchain node telemetry, smart contract anchoring (`POST /api/blockchain/register/{loan_id}`), and cryptographic verification.
+```mermaid
+flowchart TD
+    subgraph Clients["Presentation Layer (React 19 / Vite / Tailwind)"]
+        UI_Borrower["Borrower Portal\n- Apply (Clean Inputs)\n- DPDP Privacy Center\n- MetaMask EIP-712 Consent"]
+        UI_Officer["Loan Officer Portal\n- KYC Review\n- Underwriting Queue\n- Separation of Duties Guard"]
+        UI_Auditor["Auditor & Regulator Portal\n- Immutable Audit Logs\n- Cryptographic Hash Verifier\n- Prometheus Telemetry"]
+    end
 
----
+    subgraph Backend["Application & Gateway Layer (FastAPI 0.115 / Python 3.13)"]
+        Middleware["Security Headers | Request-ID Tracing | Prometheus Metrics"]
+        AuthModule["RBAC & Security\n- Token Rotation & Replay Trap\n- Brute-Force Lockout"]
+        LoanModule["Loan State Machine\n- Separation of Duties Engine\n- Joint-Liability Group Rules"]
+        MLModule["ML Risk & Anomaly Engine\n- Calibrated Random Forest\n- Isolation Forest Anomaly Detector\n- SHAP Feature Attributions"]
+        PrivacyModule["DPDP 2023 Engine\n- Consent Registry\n- Data Portability Export\n- Cryptographic Erasure"]
+        OutboxQueue["PostgreSQL Outbox Table\n(Atomic Commit)"]
+    end
 
-## 2. System Architecture & Workflow
+    subgraph Persistence["Persistence & Security Layer (PostgreSQL 15)"]
+        DB_Users[("users & refresh_tokens")]
+        DB_KYC[("borrower_profiles\nAES-256-GCM + Blind HMAC")]
+        DB_Loans[("loan_applications &\nfraud_predictions")]
+        DB_Audit[("audit_logs & user_consents")]
+    end
 
-```
-[Borrower / React UI]                [Admin Dashboard / React UI]
-        │                                      │
-        ▼ (REST / JWT)                         ▼ (REST / JWT)
-┌─────────────────────────────────────────────────────────────┐
-│                 FastAPI Backend Gateway                     │
-│  ├── Authentication & RBAC (bcrypt / PyJWT)                 │
-│  ├── Loan Application Lifecycle & Decision Engine           │
-│  ├── Real-Time ML Inference & Explainability Service        │
-│  ├── Real PostgreSQL Metrics Aggregation Engine             │
-│  └── Web3.py Smart Contract Bridge                          │
-└──────────────┬───────────────────────────────┬──────────────┘
-               │                               │
-               ▼                               ▼
-┌──────────────────────────────┐ ┌──────────────────────────────┐
-│     PostgreSQL Database      │ │      Local EVM Node (Anvil)  │
-│  (Users, Applications,       │ │  (MicrofinanceLoanRegistry   │
-│   Predictions, Audit Logs)   │ │   Deterministic SHA-256)     │
-└──────────────────────────────┘ └──────────────────────────────┘
-```
+    subgraph Worker["Background Asynchronous Services"]
+        OutboxWorker["Blockchain Outbox Worker\n- Nonce Serialization\n- EIP-1559 Dynamic Fees\n- Exponential Backoff & DLQ"]
+        Reconciler["Event Reconciliation Service\n- Smart Contract Drift Detector"]
+    end
 
-### End-to-End Workflow:
-1. **Application Submission:** Borrower submits loan parameters via the React web portal.
-2. **Persistence & Auditing:** FastAPI backend validates data and persists it in PostgreSQL (`loan_applications`).
-3. **ML Inference:** The model evaluates features (`income`, `amount`, `credit_score`, `defaults`, etc.) to produce fraud probability, risk score (0–100), and tier (`LOW`, `MEDIUM`, `HIGH`).
-4. **Transparent Explainability:** Model decomposes log-odds decision function into exact per-feature contributions, identifying top risk drivers and mitigators.
-5. **Admin Review & Decision:** Authenticated administrator reviews borrower profile and explainability breakdown, then records an approval, rejection, or manual review flag.
-6. **Canonical Hashing:** A normalized, deterministic string is constructed and hashed using SHA-256.
-7. **Blockchain Anchoring:** Administrator anchors the canonical hash and categorical risk level to `MicrofinanceLoanRegistry.sol` via signed Web3 transaction.
-8. **Tamper-Evident Verification:** Borrowers, administrators, and auditors can independently verify that PostgreSQL data exactly matches the immutable on-chain cryptographic anchor. Any alteration in PostgreSQL immediately triggers a tamper detection warning.
+    subgraph Settlement["Decentralized Settlement Layer (EVM)"]
+        SC["MicrofinanceLoanRegistry.sol v2\n- 5-State Machine\n- Append-Only History\n- EIP-712 Oracle Signer\n- EIP-712 Borrower Consent\n- 2-Step Multi-Sig Admin"]
+    end
 
----
-
-## 3. Technology Stack
-
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend** | React 18, Vite 6, React Router v6, Axios, Lucide React, Custom Responsive CSS |
-| **Backend** | Python 3.13+, FastAPI, SQLAlchemy, Alembic, Pydantic v2, PyJWT, bcrypt, Web3.py |
-| **Machine Learning** | scikit-learn, Logistic Regression, Random Forest, Pandas, NumPy, Joblib |
-| **Blockchain** | Solidity (^0.8.20), Foundry Anvil EVM (Chain ID 31337), py-solc-x, Web3.py |
-| **Database** | PostgreSQL 14+ |
-
----
-
-## 4. Project Directory Structure
-
-```
-MicroFinance_fraud/
-├── backend/
-│   ├── app/
-│   │   ├── api/                 # REST endpoints (auth, loans, fraud, blockchain, admin)
-│   │   ├── blockchain/          # Compiled ABI assets
-│   │   ├── core/                # Configuration, security (JWT/hashing), dependencies
-│   │   ├── database/            # SQLAlchemy database engine and session
-│   │   ├── models/              # Domain models (User, LoanApplication, FraudPrediction, etc.)
-│   │   ├── schemas/             # Pydantic validation schemas
-│   │   ├── services/            # Business logic (auth, loan, fraud, blockchain)
-│   │   └── main.py              # FastAPI application entrypoint
-│   ├── alembic/                 # Database migrations
-│   ├── tests/                   # Pytest test suite (auth, blockchain, loans, admin, explain, e2e, tamper)
-│   ├── create_admin.py          # Admin provisioning CLI utility
-│   ├── test_db_connection.py    # Database connection & schema verification script
-│   └── requirements.txt         # Backend Python dependencies
-├── blockchain/
-│   ├── contracts/
-│   │   └── MicrofinanceLoanRegistry.sol   # Authoritative smart contract
-│   ├── ABI/                     # Authoritative contract ABI
-│   └── deploy.py                # Automated compilation and deployment to Anvil
-├── frontend/
-│   ├── src/
-│   │   ├── components/          # Reusable UI (Navbar, ProtectedRoute)
-│   │   ├── context/             # AuthContext (JWT session management)
-│   │   ├── pages/               # Views (Dashboard, ApplyLoan, Applications, Details, Login, Register)
-│   │   ├── services/            # Axios API client (auth, loan, fraud, blockchain, admin)
-│   │   ├── App.jsx              # Main router and layout
-│   │   └── index.css            # Custom design system and CSS tokens
-│   ├── package.json
-│   └── vite.config.js
-├── ml/
-│   ├── data/                    # Training dataset
-│   ├── models/                  # Serialized ML model and metadata JSON
-│   ├── generate_dataset.py      # Dataset generation script
-│   ├── preprocessing.py         # Feature preprocessor pipeline
-│   ├── train.py                 # Model training pipeline
-│   ├── evaluate.py              # Evaluation metrics and ROC-AUC curves
-│   └── predict.py               # Inference helper
-└── docs/                        # Architecture, database, blockchain, and API documentation
+    Clients -->|HTTPS / REST / JWT| Middleware
+    Middleware --> AuthModule
+    Middleware --> LoanModule
+    LoanModule --> MLModule
+    LoanModule --> Persistence
+    LoanModule -->|Atomic Commit| OutboxQueue
+    OutboxQueue -.->|Polled by| OutboxWorker
+    OutboxWorker -->|EIP-1559 Tx| SC
+    Reconciler -.->|Log Sync| SC
 ```
 
 ---
 
-## 5. Prerequisites
+## 2. Key Production Features
 
-Ensure the following tools are installed on your machine:
-- **Python 3.13+** (with `pip`)
-- **Node.js v18+ & npm**
-- **PostgreSQL 14+**
-- **Foundry (Anvil)** (available in `foundry_v1.8.3_win32_amd64` or on system PATH)
+1. **Separation of Duties (SoD)**:
+   - A loan officer who verified an applicant's KYC identity is strictly prohibited from approving or rejecting that applicant's loan (`HTTP 403 Forbidden`).
+2. **Zero Self-Reported Credit Bureau Data**:
+   - Borrowers only supply legitimate applicant variables (income, requested amount, tenure, purpose, employment, age). All CIBIL scores, repayment histories, and past defaults are derived server-side.
+3. **Calibrated ML & Anomaly Detection**:
+   - 3-tier risk classification using Random Forest calibrated with Isotonic Regression (`LOW` < 0.25, `MEDIUM` 0.25–0.70, `HIGH` > 0.70).
+   - Paired with an unsupervised **Isolation Forest** detecting multivariate feature anomalies and **SHAP** linear log-odds explainability.
+4. **Smart Contract v2 (`MicrofinanceLoanRegistry.sol`)**:
+   - Enforces a 5-state lifecycle (`PENDING` -> `APPROVED`/`REJECTED` -> `DISBURSED` -> `CLOSED`/`DEFAULTED`).
+   - Append-only `LoanSnapshot` temporal history array.
+   - **EIP-712 Oracle Signer**: Verifies cryptographic signatures from the ML server before anchoring risk ratings.
+   - **EIP-712 Borrower Consent**: Validates non-repudiable consent signatures signed by the borrower's wallet.
+5. **Transactional Outbox Pattern**:
+   - Eliminates synchronous blockchain RPC latency. Database state and outbox events commit in a single ACID transaction; an asynchronous daemon serializes nonces, computes EIP-1559 fees, and anchors transactions.
+6. **India DPDP Act 2023 & GDPR Privacy Compliance**:
+   - AES-256-GCM encryption for national IDs (Aadhaar/PAN) with blind HMAC indexing.
+   - Granular statutory consent registry, complete JSON data portability download, and irreversible cryptographic data redaction (Right to Erasure) that preserves on-chain hash integrity.
+7. **Session Defense & Token Rotation**:
+   - 15-minute JWT access tokens paired with rotating SHA-256 refresh tokens. Replay detection revokes compromised token lineages; account lockout after 5 consecutive failed logins.
+8. **Cloud-Native Observability**:
+   - Prometheus metrics collector (`/metrics`), UUID request correlation (`X-Request-ID`), and structured JSON access logs.
 
 ---
 
-## 6. Setup & Execution Guide
+## 3. Single-Command Quickstart (Docker Compose)
 
-### Step 1: Start the Local EVM Blockchain Node (Anvil)
-Start Anvil on port `8545` with chain ID `31337`:
+Spin up PostgreSQL 15, Foundry Anvil EVM, FastAPI backend with outbox worker, and Nginx frontend with a single command:
 
-```powershell
-& "C:\Users\omson\Downloads\Projects\foundry_v1.8.3_win32_amd64\anvil.exe" --port 8545 --chain-id 31337
+```bash
+docker compose up --build
 ```
-*(Leave this terminal running in the background)*
+
+- **Frontend Portal**: [http://localhost:3000](http://localhost:3000)
+- **API Documentation (Swagger UI)**: [http://localhost:8000/docs](http://localhost:8000/docs)
+- **Prometheus Metrics**: [http://localhost:8000/metrics](http://localhost:8000/metrics)
+- **EVM JSON-RPC (Anvil)**: `http://localhost:8545`
 
 ---
 
-### Step 2: Deploy the Authoritative Smart Contract
-Deploy `MicrofinanceLoanRegistry.sol` to the local Anvil chain using the automated deployment script:
+## 4. Demo User Accounts (5 Roles)
 
-```powershell
-py -3.13 blockchain\deploy.py
+Populate all role accounts, Self-Help Groups, verified KYC profiles, and multi-state anchored loans:
+```bash
+python scripts/seed_data.py
 ```
-> **Output:** Deploys contract to `0x5FbDB2315678afecb367f032d93F642f64180aa3` (configured in `backend/.env`).
+
+| Role | Email Address | Password | Permissions & Dashboard |
+|---|---|---|---|
+| **Borrower** | `borrower@janseva.org` | `BorrowerPass123!` | Apply for loans, view risk explainability, sign EIP-712 consent, DPDP privacy portal |
+| **Loan Officer** | `officer@janseva.org` | `OfficerPass123!` | KYC verification, underwriter review queue, credit decisions (with SoD lock) |
+| **Auditor** | `auditor@janseva.org` | `AuditorPass123!` | Read-only access to tamper-proof audit logs, on-chain hash verifier, fairness audit |
+| **Regulator** | `regulator@janseva.org` | `RegulatorPass123!` | Statutory oversight, cross-institution registry checks, anonymized DPDP export audits |
+| **Administrator** | `admin@janseva.org` | `AdminPass123!` | Full governance, role provisioning, outbox reconciliation, smart contract admin |
 
 ---
 
-### Step 3: Configure Database & Start FastAPI Backend
+## 5. Tamper Detection Demonstration
 
-1. **Verify PostgreSQL Connection:**
-   Ensure PostgreSQL is running on `localhost:5432` with database `microfinance_fraud`:
-   ```powershell
-   py -3.13 backend\test_db_connection.py
-   ```
+Demonstrate how the immutable blockchain audit anchor catches unauthorized database modifications:
 
-2. **Provision Admin Account (if needed):**
-   ```powershell
-   py -3.13 backend\create_admin.py --name "System Administrator" --email "admin@example.com" --password "AdminPass123"
-   ```
+```bash
+python scripts/seed_data.py --tamper-demo
+```
 
-3. **Start FastAPI Backend Server:**
-   ```powershell
-   py -3.13 -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
-   ```
-   - **Backend API:** [http://127.0.0.1:8000](http://127.0.0.1:8000)
-   - **Interactive API Documentation (Swagger):** [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+### Walkthrough:
+1. **Pre-tamper Audit**: Recomputes the canonical SHA-256 hash of a database loan record and compares it to the hash anchored in `MicrofinanceLoanRegistry.sol`. **Result: VALID MATCH**.
+2. **Simulated Database Corruption**: Executes an unauthorized SQL `UPDATE`, altering the loan amount by +INR 50,000.
+3. **Post-tamper Audit**: Recomputes the canonical hash from the modified database record. **Result: TAMPER DETECTED**. The computed hash differs from the immutable on-chain anchor, proving cryptographic integrity.
+4. **Auto-Revert**: Restores the loan amount to its original state.
 
 ---
 
-### Step 4: Start the React Frontend
+## 6. Local Development Setup
 
-```powershell
+### 1. Start Local Blockchain
+```bash
+anvil --chain-id 31337 --port 8545
+```
+
+### 2. Compile & Deploy Smart Contract
+```bash
+cd blockchain
+forge test -vvv --gas-report
+python deploy.py
+```
+
+### 3. Start Backend
+```bash
+cd backend
+python -m venv venv
+# Windows: .\venv\Scripts\activate | Linux: source venv/bin/activate
+pip install -r requirements.txt
+alembic upgrade head
+uvicorn app.main:app --reload --port 8000
+```
+
+### 4. Start Frontend
+```bash
 cd frontend
+npm install
 npm run dev
 ```
-- **Web Portal:** [http://localhost:5173](http://localhost:5173)
 
 ---
 
-## 7. Default Demo Accounts
+## 7. Automated Test Suites
 
-| Role | Email | Password | Permissions & Dashboard |
-| :--- | :--- | :--- | :--- |
-| **System Admin** | `admin@example.com` | `AdminPass123` | Platform oversight, real PostgreSQL metrics, loan decision controls (Approve/Reject/Manual Review), smart contract anchoring |
-| **Borrower** | *Register directly on web UI* | Any valid password (min 8 chars) | Loan application submission, personal evaluation outcomes, explainability risk drivers, blockchain verification checks |
-
----
-
-## 8. REST API Reference
-
-The interactive OpenAPI/Swagger specification is available at `http://127.0.0.1:8000/docs`.
-
-| Endpoint | Method | Role | Description |
-| :--- | :--- | :--- | :--- |
-| `/api/auth/register` | `POST` | Public | Register new borrower account |
-| `/api/auth/login` | `POST` | Public | Authenticate user and obtain JWT token |
-| `/api/auth/me` | `GET` | Authenticated | Retrieve authenticated user profile |
-| `/api/auth/admin-check` | `GET` | Admin | Verify administrator privilege |
-| `/api/loans/` | `POST` | Borrower | Submit loan application & execute ML scoring |
-| `/api/loans/` | `GET` | Authenticated | List loans (own loans for Borrower; all for Admin) |
-| `/api/loans/{id}` | `GET` | Authenticated | Get full application & risk evaluation details |
-| `/api/fraud/{loan_id}` | `GET` | Authenticated | Retrieve ML prediction details for a loan |
-| `/api/fraud/{loan_id}/explain` | `GET` | Authenticated | Transparent individual feature contribution breakdown |
-| `/api/fraud/predict/{loan_id}` | `POST` | Admin Only | Trigger ML re-evaluation |
-| `/api/blockchain/status` | `GET` | Public | Get Anvil connection and contract readiness |
-| `/api/blockchain/{loan_id}` | `GET` | Authenticated | Retrieve on-chain transaction metadata |
-| `/api/blockchain/register/{loan_id}` | `POST` | **Admin Only** | Anchor canonical hash to smart contract |
-| `/api/blockchain/verify/{loan_id}` | `GET` | Authenticated | Cross-verify database state against smart contract |
-| `/api/admin/metrics` | `GET` | **Admin Only** | Real aggregated PostgreSQL platform metrics |
-| `/api/admin/loans/{loan_id}/decision` | `PATCH` | **Admin Only** | Make review decision (`APPROVED`, `REJECTED`, `MANUAL_REVIEW`) |
-
----
-
-## 9. Testing & Quality Assurance
-
-### Automated Backend Tests
-Run the comprehensive test suite across all 7 test suites:
-
-```powershell
-py -3.13 -m pytest backend\tests
+### Backend Unit & Integration Tests (102 Tests)
+```bash
+cd backend
+pytest tests -v
 ```
-**Test Results: 60/60 Tests Passing (100% Pass Rate)**
-- `test_auth.py` (16 tests) — Registration, JWT login, tokens, password hashing, RBAC.
-- `test_loans.py` (6 tests) — Loan submissions, database insertions, ML link, isolation.
-- `test_blockchain.py` (14 tests) — Deterministic hash, ABI loading, Anvil Web3 integration, contract registration, verification.
-- `test_admin.py` (10 tests) — Admin decision workflow, status transitions, audit log recording, real PostgreSQL metrics aggregations.
-- `test_explainability.py` (8 tests) — Mathematical consistency of log-odds feature contributions, risk drivers, mitigators, disclaimers.
-- `test_e2e_workflow.py` (1 test) — Full end-to-end integration flow from borrower login to smart contract verification.
-- `test_tamper_demonstration.py` (5 tests) — Cryptographic tamper detection proving modified off-chain fields trigger verification alerts.
 
-### Frontend Production Build
-Validate production compilation and asset bundling:
+### Smart Contract Tests & Gas Profiling (22 Tests)
+```bash
+cd blockchain
+forge test -vvv --gas-report
+```
 
-```powershell
+### Frontend Vitest Component Tests (11 Tests)
+```bash
 cd frontend
-npm run build
+npm test
 ```
-*(Built in ~2 seconds, zero errors)*
+
+### Concurrency & Load Benchmark
+```bash
+python tests/load/run_benchmark.py --concurrency 10 --iterations 30
+```
 
 ---
 
-## 10. Machine Learning Pipeline Details
+## 8. Technology Stack
 
-The selected model artifact is stored at [`ml/models/fraud_model.pkl`](file:///c:/Users/omson/Downloads/Projects/MicroFinance_fraud/ml/models/fraud_model.pkl), with metadata in [`ml/models/model_metadata.json`](file:///c:/Users/omson/Downloads/Projects/MicroFinance_fraud/ml/models/model_metadata.json).
+| Layer | Component | Version / Tools |
+|---|---|---|
+| **Frontend** | React, Vite, TailwindCSS | React 19, Vite 6, Vitest, Lucide Icons |
+| **Backend** | FastAPI, Python | FastAPI 0.115, Python 3.13, Pydantic v2, SQLAlchemy 2.0 |
+| **Database** | PostgreSQL | PostgreSQL 15, Alembic Migrations |
+| **Machine Learning**| scikit-learn | Random Forest, Isotonic Regression, Isolation Forest, SHAP |
+| **Smart Contract** | Solidity, Foundry | Solidity ^0.8.20, Foundry Forge & Anvil, Web3.py 7.6 |
+| **Security** | Cryptography | AES-256-GCM, HMAC-SHA256, bcrypt, EIP-712, EIP-1559 |
+| **Operations** | Docker, CI/CD | Docker Compose, Nginx Alpine, GitHub Actions |
 
-- **Selected Model:** Logistic Regression (ROC-AUC: `0.8166`, F1-Score: `0.6088`).
-- **Features evaluated:** Age, Loan Amount, Duration (months), Monthly Income, Employment Type, Existing Loans, Previous Defaults, Credit Score, Recent Inquiries, Repayment History.
-- **Explainability Method:** Linear Log-Odds Decomposition ($\beta_j \cdot x_j^{\text{trans}}$).
-- **Outputs:** Fraud Probability `[0.0, 1.0]`, Risk Score `[0, 100]`, and Risk Tier (`LOW`, `MEDIUM`, `HIGH`).
+---
 
+## 9. Documentation Index
 
-## Wallet Integration
-
-Authenticated borrowers and administrators can link a MetaMask address from the navigation bar. Linking requires a short-lived, one-time backend challenge signed with MetaMask; the backend verifies the signature before saving the address. This establishes control of the wallet address without exposing a private key. It does not change the existing backend-signed blockchain audit transaction flow.
-
-After pulling these changes, run `alembic upgrade head` from `backend/`, configure MetaMask for the Anvil local network (RPC `http://127.0.0.1:8545`, chain ID `31337`), and set `VITE_BLOCKCHAIN_CHAIN_ID=31337` in `frontend/.env` if needed.
+- [docs/PRODUCTION_READINESS.md](file:///c:/Users/omson/Downloads/MicroFinance_fraud/docs/PRODUCTION_READINESS.md): Honest production readiness audit, RBI compliance gaps, and deployment prerequisites.
+- [docs/PERFORMANCE.md](file:///c:/Users/omson/Downloads/MicroFinance_fraud/docs/PERFORMANCE.md): Latency percentiles, throughput (RPS), and smart contract gas reports.
+- [docs/DECISIONS.md](file:///c:/Users/omson/Downloads/MicroFinance_fraud/docs/DECISIONS.md): Complete chronological Architectural Decision Records (ADRs) across Phases 1–8.
+- [docs/architecture.md](file:///c:/Users/omson/Downloads/MicroFinance_fraud/docs/architecture.md): Subsystem data flows, outbox worker mechanics, and security architecture.
+- [docs/api.md](file:///c:/Users/omson/Downloads/MicroFinance_fraud/docs/api.md): Complete REST endpoint specifications and request schemas.
+- [docs/setup.md](file:///c:/Users/omson/Downloads/MicroFinance_fraud/docs/setup.md): Step-by-step native and containerized installation instructions.

@@ -27,6 +27,8 @@ from app.core.config import settings
 from app.database.database import SessionLocal
 from app.services.blockchain_service import blockchain_service
 from app.services.blockchain_worker import blockchain_worker
+from app.core.logging_middleware import StructuredLoggingMiddleware
+from app.core.metrics import get_prometheus_metrics
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -64,8 +66,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Security headers middleware
+# Observability and Security Middlewares
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(StructuredLoggingMiddleware)
 
 # CORS setup configured from environment settings with strict credential safety
 app.add_middleware(
@@ -166,3 +169,13 @@ def readiness_probe():
             "components": components,
         },
     )
+
+
+# --- PROMETHEUS METRICS (OBSERVABILITY) ---
+
+@app.get("/metrics", summary="Prometheus telemetry metrics")
+def prometheus_metrics():
+    """Exposes real-time Prometheus metrics for scrapers (Grafana / Prometheus)."""
+    data, content_type = get_prometheus_metrics()
+    return Response(content=data, media_type=content_type)
+

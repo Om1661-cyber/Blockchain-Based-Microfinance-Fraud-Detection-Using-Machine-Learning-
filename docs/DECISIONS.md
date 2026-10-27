@@ -235,5 +235,39 @@ This document records key technical decisions, trade-offs, and rationale adopted
 - **Decision:** Configured Vitest, jsdom, and React Testing Library (`npm test`). Built comprehensive test suites verifying authentication flows, role-based navigation, exclusion of self-reported fields, underwriter modal validation, and mocked EIP-712 MetaMask wallet interaction.
 - **Rationale:** Prevents frontend regressions and guarantees build integrity across development and CI/CD pipelines.
 
+---
 
+## Phase 8: Operations, Containerization, Observability, and Production Readiness Audit
 
+### 1. Prometheus Telemetry & Request ID Correlation Middleware
+- **Decision:** Implemented `StructuredLoggingMiddleware` and custom Prometheus metrics collector (`/metrics`):
+  - Emits structured JSON access logs with a unique UUID `request_id` attached to every incoming HTTP request and propagated back via the `X-Request-ID` response header.
+  - Collects operational counters and histograms: `http_requests_total`, `http_request_duration_seconds`, `fraud_predictions_total`, `fraud_prediction_latency_seconds`, `blockchain_outbox_queue_depth`, and `blockchain_transactions_total`.
+- **Rationale:** Delivers cloud-native observability for Grafana dashboards, APM tools, and automated alerting, while enabling rapid incident triage across microservices via distributed tracing headers.
+
+### 2. Multi-Role Demo Seeding & Interactive Tamper-Audit Verification
+- **Decision:** Built `scripts/seed_data.py` to initialize:
+  - Five distinct role credentials (`BORROWER`, `LOAN_OFFICER`, `AUDITOR`, `REGULATOR`, `ADMIN`).
+  - Self-Help Group (SHG) joint-liability structure with leader assignment.
+  - Full loan portfolio covering all lifecycle states (`APPROVED`, `MANUAL_REVIEW`, `FRAUD_REVIEW`, `PENDING`).
+  - Automated outbox queue processing anchoring all transactions to the local EVM smart contract.
+  - Built-in `--tamper-demo` mode simulating an unauthorized database SQL `UPDATE` to demonstrate how on-chain cryptographic hashes detect off-chain record tampering immediately.
+- **Rationale:** Enables instant developer onboarding, automated regression demos, and tangible proof of blockchain audit integrity for institutional stakeholders.
+
+### 3. Production Dockerization & Single-Command Docker Compose
+- **Decision:** Created multi-stage `Dockerfile` configurations for both backend and frontend, paired with root `docker-compose.yml`:
+  - `backend/Dockerfile`: Multi-stage Debian slim image running as non-root `appuser`, pre-compiling native C-extensions and running Alembic migrations automatically on startup via `entrypoint.sh`.
+  - `frontend/Dockerfile`: Multi-stage build compiling React/Vite assets and serving via Nginx Alpine with custom SPA routing, API reverse proxying, and gzip compression.
+  - `docker-compose.yml`: Coordinates PostgreSQL 15, Foundry Anvil EVM, FastAPI backend, and Nginx frontend with health check dependencies and zero configuration overhead (`docker compose up --build`).
+- **Rationale:** Eliminates "works on my machine" discrepancies and provides an immutable, portable release artifact suitable for cloud container services (AWS ECS, Google Cloud Run, Kubernetes).
+
+### 4. Comprehensive CI/CD Pipeline
+- **Decision:** Configured `.github/workflows/ci.yml` running three parallel quality gates on every push and pull request:
+  - Job 1 (`backend-test`): Pytest suite with live PostgreSQL service container, code coverage, and flake8 static security analysis.
+  - Job 2 (`smart-contract-test`): Foundry toolchain compiling contracts, executing 22 Forge unit tests, and verifying gas reports.
+  - Job 3 (`frontend-test`): Node 20 environment executing Vitest component tests and verifying error-free Vite production bundling.
+- **Rationale:** Enforces continuous automated verification so that regressions in backend logic, smart contract math, or UI state management are caught before merging to production branches.
+
+### 5. Standardized Concurrency & Gas Performance Benchmarking
+- **Decision:** Developed Locust load testing harness (`tests/load/locustfile.py`), standalone HTTPX benchmark runner (`tests/load/run_benchmark.py`), and published `docs/PERFORMANCE.md` incorporating Foundry gas reports.
+- **Rationale:** Establishes empirical SLAs for request throughput, P95/P99 latency, and Ethereum L2 gas economics under high concurrent microfinance transaction loads.

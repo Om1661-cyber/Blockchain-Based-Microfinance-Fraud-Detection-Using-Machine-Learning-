@@ -37,3 +37,7 @@ build/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Foundry
+blockchain/out/
+blockchain/cache/

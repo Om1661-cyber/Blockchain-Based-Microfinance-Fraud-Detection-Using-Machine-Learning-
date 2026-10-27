@@ -92,4 +92,41 @@ This document records key technical decisions, trade-offs, and rationale adopted
 - **Decision:** Computed deterministic SHA-256 hashes for the model artifact, dataset, and anomaly model. Stored `model_version` ("fraud-model-v2") and `model_hash` in `model_metadata.json` and persisted them in PostgreSQL on every `fraud_predictions` record.
 - **Rationale:** Guarantees end-to-end provenance and auditability. Underwriters and regulators can cryptographically prove which model version and weights generated every historical decision.
 
+---
+
+## Phase 4: Production Smart Contract Architecture (Foundry & OpenZeppelin v5)
+
+### 1. Framework Choice: Foundry over Hardhat
+- **Decision:** Selected Foundry (`forge`, `cast`, `anvil`) for contract compilation, testing, and fuzzing over Hardhat.
+- **Rationale:** 
+  1. Foundry executes tests directly in EVM bytecode via Forge without JavaScript/TypeScript serialization overhead, completing 22 unit and fuzz suites in ~35ms.
+  2. Built-in property-based fuzzing (256 runs per test) thoroughly validates invariant boundary conditions and state transition security.
+  3. Native integration with Anvil local dev node matching production test environments.
+
+### 2. Role-Based Access Control and Two-Step Admin Transfer
+- **Decision:** Replaced simple single-owner modifier with OpenZeppelin `AccessControl` declaring distinct granular roles:
+  - `DEFAULT_ADMIN_ROLE` & `ADMIN_ROLE`: High-level configuration, pause/unpause, and multi-sig proposals.
+  - `RECORDER_ROLE`: Submitting new loans and recorded state snapshots (authorized backend services).
+  - `REVIEWER_ROLE`: Approving/rejecting loan state changes and participating in 2-of-2 multi-sig approvals.
+  - `AUDITOR_ROLE`: Read-only verification and compliance inspections.
+  Admin transfers enforce a 2-step ceremony (`transferAdmin` then `acceptAdmin`) to eliminate accidental transfers to invalid addresses.
+
+### 3. Comprehensive Loan Lifecycle State Machine & Append-Only History
+- **Decision:** Implemented an explicit 8-stage state machine (`Submitted`, `UnderReview`, `Approved`, `Rejected`, `Disbursed`, `Repaying`, `Defaulted`, `Closed`). Stored an append-only array of state snapshots (`_loanHistory[loanId]`) emitting `LoanStatusChanged(loanId, from, to, newHash, actor, timestamp)`.
+- **Rationale:** Replaces static single-hash records with complete temporal audit trails. Regulators and underwriters can inspect the exact progression of every loan throughout its lifetime.
+
+### 4. Cross-Institution Borrower Registry with HMAC Identity Hashes
+- **Decision:** Added an on-chain ledger indexed by `bytes32 identityHash` (HMAC-SHA256 of national ID) tracking active loans, total loans, defaults, and blacklist status across all participating lenders.
+- **Rationale:** Enables cross-institution fraud detection (preventing simultaneous borrowing across microfinance lenders) without storing or revealing any plaintext personal identity data on the public/consortium blockchain.
+
+### 5. EIP-712 Cryptographic Signatures (Oracle Scoring & Borrower Consent)
+- **Decision:** Implemented typed data hashing under EIP-712:
+  - `recordScoredLoan`: Verifies an off-chain signature from the registered oracle service (`SCORING_SIGNER_KEY`) over `(loanId, applicationHash, riskLevel, modelHash, nonce, deadline)`.
+  - `recordBorrowerConsent`: Accepts an optional EIP-712 signature directly from the borrower's MetaMask wallet over `(loanId, applicationHash)` proving explicit consent under data protection regulations.
+- **Rationale:** Guarantees authenticity of ML risk assessments, prevents tampering with risk ratings between inference and anchoring, and provides non-repudiation of borrower consent.
+
+### 6. Two-of-Two Multi-Signature Protection for Sensitive Operations
+- **Decision:** Critical administrative actions—blacklisting an identity or rotating the oracle scoring signer address—require two distinct approvals from accounts holding `ADMIN_ROLE` or `REVIEWER_ROLE`.
+- **Rationale:** Protects against single-key compromise or rogue administrator behavior from unilaterally modifying scoring authorities or blacklisting borrowers.
+
 

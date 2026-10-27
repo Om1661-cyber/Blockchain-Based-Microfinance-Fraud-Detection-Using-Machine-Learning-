@@ -1,0 +1,14 @@
+{
+  "contract_name": "MicrofinanceLoanRegistry",
+  "contract_version": "2.0.0",
+  "contract_address": "0x9d4454B023096f34B160D6B654540c56A1F81688",
+  "network_name": "Anvil Local EVM",
+  "chain_id": 31337,
+  "rpc_url": "http://127.0.0.1:8545",
+  "block_number": 46,
+  "transaction_hash": "542c2d10720b534141296e7a5fe3aee8c4b4f1a0b227109d939d1199097c5e3d",
+  "deployer_address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+  "scoring_signer_address": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+  "deployed_at": "2026-10-27T08:25:38.980697+00:00",
+  "gas_used": 2852135
+}

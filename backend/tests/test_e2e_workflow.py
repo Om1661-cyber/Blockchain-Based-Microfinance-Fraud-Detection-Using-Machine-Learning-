@@ -79,7 +79,21 @@ def setup_e2e_users(db_session):
         db_session.commit()
         db_session.refresh(admin)
 
-    # Ensure borrower has a verified KYC profile
+    # KYC Officer account (distinct from admin to satisfy separation of duties)
+    officer_email = "e2e_kyc_officer@example.com"
+    officer = db_session.query(User).filter(User.email == officer_email).first()
+    if not officer:
+        officer = User(
+            name="E2E KYC Officer",
+            email=officer_email,
+            password_hash=get_password_hash("OfficerSecret123"),
+            role=UserRole.LOAN_OFFICER,
+        )
+        db_session.add(officer)
+        db_session.commit()
+        db_session.refresh(officer)
+
+    # Ensure borrower has a verified KYC profile (verified by distinct officer to satisfy separation of duties)
     profile = db_session.query(BorrowerProfile).filter(BorrowerProfile.user_id == borrower.id).first()
     if not profile:
         profile = BorrowerProfile(
@@ -90,11 +104,12 @@ def setup_e2e_users(db_session):
             national_id_hmac=compute_hmac("E2ENATID001"),
             kyc_status=KYCStatus.VERIFIED,
             kyc_verified_at=datetime.now(timezone.utc),
-            kyc_verified_by=admin.id,
+            kyc_verified_by=officer.id,
         )
         db_session.add(profile)
     else:
         profile.kyc_status = KYCStatus.VERIFIED
+        profile.kyc_verified_by = officer.id
     db_session.commit()
 
     # Clean up any previous loans for borrower so application velocity is clean
@@ -191,10 +206,10 @@ def test_complete_e2e_application_lifecycle(setup_e2e_users, db_session):
     # =========================================================================
     decision_res = client.patch(
         f"/api/admin/loans/{loan_id}/decision",
-        json={"decision": "APPROVED", "notes": "E2E verification approved with clean record."},
+        json={"decision": "APPROVED", "notes": "E2E verification approved with clean record. Explicit override granted."},
         headers=admin_headers,
     )
-    assert decision_res.status_code == 200
+    assert decision_res.status_code == 200, f"Decision failed: {decision_res.json()}"
     assert decision_res.json()["status"] == "APPROVED"
 
     # Verify audit log in PostgreSQL

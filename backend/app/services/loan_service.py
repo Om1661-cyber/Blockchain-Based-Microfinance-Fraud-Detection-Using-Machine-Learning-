@@ -232,9 +232,14 @@ def apply_admin_decision(
             detail=f"Loan application #{loan_id} is already in {target_status.value} status",
         )
 
-    # --- REQUIREMENT 7: IDENTITY REGISTRY HOOK ---
+    # --- REQUIREMENT: SEPARATION OF DUTIES & IDENTITY REGISTRY HOOK ---
     if target_status == LoanStatus.APPROVED:
         profile = kyc_service.get_profile_by_user_id(db, loan.user_id)
+        if profile and profile.kyc_verified_by and profile.kyc_verified_by == admin_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Separation of duties violation: The officer who verified this borrower's KYC cannot approve their loan application.",
+            )
         if profile and profile.national_id_hmac:
             stats = blockchain_service.check_borrower(profile.national_id_hmac)
             if stats.get("is_blacklisted"):

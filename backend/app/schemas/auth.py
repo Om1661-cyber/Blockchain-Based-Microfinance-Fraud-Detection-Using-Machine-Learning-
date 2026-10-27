@@ -46,12 +46,17 @@ class UserProfileResponse(BaseModel):
 
 class TokenResponse(BaseModel):
     """
-    JWT Access Token and authenticated session details.
+    JWT Access Token, optional Refresh Token, and authenticated session details.
     """
     access_token: str
+    refresh_token: str | None = None
     token_type: str = "bearer"
     role: UserRole
     id: int
     name: str
     email: EmailStr
     wallet_address: str | None = None
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str

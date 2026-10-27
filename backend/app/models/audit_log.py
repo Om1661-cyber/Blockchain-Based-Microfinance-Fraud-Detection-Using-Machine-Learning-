@@ -23,6 +23,8 @@ class AuditLog(Base):
     )
     action = Column(String(100), nullable=False)
     description = Column(Text, nullable=False)
+    ip_address = Column(String(45), nullable=True)
+    user_agent = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
     user = relationship("User", back_populates="audit_logs")

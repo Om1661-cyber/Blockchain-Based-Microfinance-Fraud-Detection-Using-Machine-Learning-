@@ -8,6 +8,7 @@ from app.models.audit_log import AuditLog
 from app.models.borrower_profile import BorrowerProfile, KYCStatus
 from app.models.group import Group, GroupMember
 from app.models.blockchain_outbox import BlockchainOutbox, OutboxStatus, BlockchainSyncState
+from app.models.security_compliance import RefreshToken, ConsentRecord
 
 __all__ = [
     "User",
@@ -25,4 +26,6 @@ __all__ = [
     "KYCStatus",
     "Group",
     "GroupMember",
+    "RefreshToken",
+    "ConsentRecord",
 ]

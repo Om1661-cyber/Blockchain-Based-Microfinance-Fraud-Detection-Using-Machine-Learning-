@@ -165,4 +165,46 @@ This document records key technical decisions, trade-offs, and rationale adopted
 - **Decision:** Introduced `KeyProvider` interface with `EnvKeyProvider` (masking keys in string representations and logs) and documented stubs for AWS KMS and HashiCorp Vault. Configured network profiles (`anvil`, `sepolia`, `amoy`, `besu`) with block explorer transaction linking.
 - **Rationale:** Allows frictionless enterprise migration to hardware security modules (HSMs) and public testnets without code refactoring.
 
+---
+
+## Phase 6: Security Hardening, RBAC, Privacy (DPDP Act), and Health Probes
+
+### 1. Granular Role-Based Access Control (RBAC)
+- **Decision:** Extended `UserRole` enum with `LOAN_OFFICER`, `AUDITOR`, and `REGULATOR` alongside existing `BORROWER` and `ADMIN`.
+  - `BORROWER`: Submits KYC, applies for loans, signs EIP-712 consent, exports personal data, and requests erasure.
+  - `LOAN_OFFICER`: Reviews queue, checks cross-institution risk, issues approval/rejection decisions with notes.
+  - `AUDITOR`: Read-only access to system audit logs, ML model explanations, fairness audits, and blockchain reconciliation states.
+  - `REGULATOR`: Read-only aggregate metrics, cross-institution reporting, and compliance audit trail inspection.
+  - `ADMIN`: Full system administrative controls including contract management, user role provisioning, and multi-sig operations.
+- **Rationale:** Minimizes privilege exposure in accordance with the principle of least privilege required by financial regulatory frameworks (RBI / GDPR / DPDP Act).
+
+### 2. Separation of Duties Enforcement
+- **Decision:** Implemented automated conflict detection in `loan_service.apply_admin_decision`: A loan officer who reviewed or approved a borrower's KYC verification (`profile.kyc_verified_by == officer.id`) is strictly forbidden from approving or rejecting that borrower's loan application (HTTP 403 Forbidden).
+- **Rationale:** Prevents insider fraud, collusion, and unauthorized credit allocation by requiring independent pairs of eyes for identity verification and capital disbursement.
+
+### 3. Rotating Refresh Tokens & Cryptographic Replay Protection
+- **Decision:** Implemented short-lived JWT access tokens (15 minutes) coupled with rotating refresh tokens stored as SHA-256 hashes in `refresh_tokens`. Every `/api/auth/refresh` invocation revokes the existing refresh token, emits a newly generated replacement, and records a lineage trail. If a revoked token is ever presented again, the system detects a token theft replay attack, revokes the entire family, and emits a high-severity security audit event.
+- **Rationale:** Mitigates the impact of credential theft on client machines while avoiding plaintext token exposure in database breaches.
+
+### 4. Account Lockout & Brute-Force Rate Limiting
+- **Decision:** Added `failed_login_attempts` counter and `locked_until` timestamp to `User` table. Five consecutive failed authentication attempts automatically lock the account for 15 minutes, returning HTTP 429 Too Many Requests. Successful login resets the failure counter to 0.
+- **Rationale:** Defends borrower and staff accounts against online password-guessing attacks.
+
+### 5. HTTP Security Headers Middleware
+- **Decision:** Added `SecurityHeadersMiddleware` enforcing OWASP security standards: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `X-XSS-Protection: 1; mode=block`, `Strict-Transport-Security: max-age=31536000; includeSubDomains`, and `Referrer-Policy: strict-origin-when-cross-origin`.
+- **Rationale:** Shields the single-page application against clickjacking, MIME-sniffing, and cross-site scripting vulnerabilities.
+
+### 6. India DPDP Act 2023 & GDPR Privacy Compliance Engine
+- **Decision:** Created dedicated `/api/privacy` endpoints:
+  - `POST /api/privacy/consent`: Records timestamped granular consent agreements (e.g., `DATA_PROCESSING`, `CREDIT_BUREAU_INQUIRY`, `BLOCKCHAIN_ANCHORING`) in `user_consents`.
+  - `GET /api/privacy/export`: Generates complete JSON archive of all personal data, loan records, KYC profiles, and consent histories (Right to Data Portability).
+  - `POST /api/privacy/anonymize`: Executes cryptographically sound erasure (Right to Erasure). Redacts personal identifiers in `users` and re-encrypts KYC profiles with anonymous placeholders. Crucially, canonical financial features and on-chain HMAC hashes remain intact and mathematically verifiable.
+- **Rationale:** Ensures strict compliance with India's Digital Personal Data Protection (DPDP) Act 2023 and EU GDPR without violating the immutable audit guarantees of the blockchain registry.
+
+### 7. Production Health & Readiness Probes
+- **Decision:** Added standard cloud-native health probes:
+  - `GET /health`: Ultra-lightweight liveness probe returning HTTP 200 `{"status": "ok"}` for container orchestrators (Kubernetes / Docker Compose).
+  - `GET /ready`: Deep readiness probe verifying active PostgreSQL database connectivity, Ethereum EVM RPC responsiveness (`w3.is_connected()`), and ML fraud model weight availability (`fraud_model.pipeline is not None`). Returns HTTP 503 if any dependency is degraded.
+- **Rationale:** Prevents traffic routing to uninitialized or disconnected backend pods during deployment rollouts or infrastructure restarts.
+
 

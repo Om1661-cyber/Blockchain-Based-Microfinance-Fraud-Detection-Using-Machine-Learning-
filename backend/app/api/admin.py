@@ -29,13 +29,13 @@ router = APIRouter()
     "/loans/{loan_id}/decision",
     response_model=LoanApplicationResponse,
     status_code=status.HTTP_200_OK,
-    summary="Make administrative decision on a loan application (Admin only)",
+    summary="Make administrative decision on a loan application (Admin or Loan Officer)",
 )
 def update_loan_decision(
     loan_id: int,
     decision_in: LoanDecisionRequest,
     db: Session = Depends(get_db),
-    current_admin: User = Depends(require_role(UserRole.ADMIN)),
+    current_admin: User = Depends(require_role(UserRole.ADMIN, UserRole.LOAN_OFFICER)),
 ):
     """
     Records an administrative decision (APPROVED, REJECTED, or MANUAL_REVIEW) for a loan application.
@@ -56,11 +56,11 @@ def update_loan_decision(
     "/metrics",
     response_model=AdminMetricsResponse,
     status_code=status.HTTP_200_OK,
-    summary="Get aggregated platform metrics from PostgreSQL (Admin only)",
+    summary="Get aggregated platform metrics from PostgreSQL",
 )
 def get_metrics(
     db: Session = Depends(get_db),
-    current_admin: User = Depends(require_role(UserRole.ADMIN)),
+    current_admin: User = Depends(require_role(UserRole.ADMIN, UserRole.LOAN_OFFICER, UserRole.AUDITOR, UserRole.REGULATOR)),
 ):
     """
     Computes real aggregated counts directly in PostgreSQL using efficient SQL aggregation.

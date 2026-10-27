@@ -207,4 +207,33 @@ This document records key technical decisions, trade-offs, and rationale adopted
   - `GET /ready`: Deep readiness probe verifying active PostgreSQL database connectivity, Ethereum EVM RPC responsiveness (`w3.is_connected()`), and ML fraud model weight availability (`fraud_model.pipeline is not None`). Returns HTTP 503 if any dependency is degraded.
 - **Rationale:** Prevents traffic routing to uninitialized or disconnected backend pods during deployment rollouts or infrastructure restarts.
 
+---
+
+## Phase 7: Frontend Overhaul, Reviewer Queue, EIP-712 Consent, and Vitest
+
+### 1. Removal of Self-Reported Credit History
+- **Decision:** Purged all user-entered inputs for CIBIL/credit scores, repayment history, existing loan count, and past defaults from `ApplyLoan.jsx`. The application strictly requests legitimate borrower variables (monthly income, requested tenure, loan amount, purpose, employment category, age, group ID).
+- **Rationale:** Prevents applicant self-reporting bias and fraudulent manipulation of creditworthiness metrics, which must strictly be derived server-side.
+
+### 2. Underwriter Review Queue with Separation of Duties Guards
+- **Decision:** Created `ReviewerQueue.jsx` for `LOAN_OFFICER` and `ADMIN`. Displays applications flagged for manual or fraud scrutiny with ML risk tiers, anomaly scores, triggered rule flags, and cross-institution registry checks. If the current underwriter previously verified the applicant's KYC, approval and rejection controls are disabled with an explicit warning banner explaining the Separation of Duties policy.
+- **Rationale:** Empowers underwriters with high-signal risk telemetry while structurally preventing self-approval insider fraud.
+
+### 3. Interactive EIP-712 Borrower Consent Workflow
+- **Decision:** Integrated off-chain EIP-712 consent signing directly into `ApplicationDetails.jsx`. Borrowers connect their MetaMask wallet and trigger `eth_signTypedData_v4` over the structured loan data. The signature is submitted to `/api/blockchain/consent/{id}` and anchored to the smart contract without incurring Ethereum gas fees for the borrower.
+- **Rationale:** Guarantees non-repudiation and complies with statutory consent mandates under the DPDP Act 2023.
+
+### 4. Lifecycle Timeline Stepper & History Visualization
+- **Decision:** Replaced static status text with an interactive stepper and snapshot timeline displaying each state transition (`PENDING` -> `REVIEW` -> `APPROVED` / `REJECTED` -> `DISBURSED` -> `CLOSED` / `DEFAULTED`), recording actor ID, timestamp, and clickable transaction hash linking to the network block explorer.
+- **Rationale:** Delivers audit transparency and clear operational status visibility to borrowers, underwriters, and compliance auditors.
+
+### 5. Cryptographic Privacy Visualizer & DPDP Self-Service Center
+- **Decision:** Built `PrivacyCenter.jsx` allowing borrowers to audit granted consents, download their portable data archive in JSON format, and trigger irreversible personal data redaction (Right to Erasure). In `ApplicationDetails.jsx`, a side-by-side architecture diagram visualizes private off-chain data (encrypted PII) versus public on-chain data (cryptographic HMAC hash, risk code, model version hash).
+- **Rationale:** Demystifies blockchain privacy for non-technical borrowers and demonstrates legal compliance with data minimization standards.
+
+### 6. Component Unit & Integration Testing with Vitest
+- **Decision:** Configured Vitest, jsdom, and React Testing Library (`npm test`). Built comprehensive test suites verifying authentication flows, role-based navigation, exclusion of self-reported fields, underwriter modal validation, and mocked EIP-712 MetaMask wallet interaction.
+- **Rationale:** Prevents frontend regressions and guarantees build integrity across development and CI/CD pipelines.
+
+
 

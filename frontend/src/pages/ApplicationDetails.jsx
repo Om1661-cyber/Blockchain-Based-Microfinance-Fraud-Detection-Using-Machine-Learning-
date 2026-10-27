@@ -56,6 +56,11 @@ const ApplicationDetails = () => {
   const [anchorError, setAnchorError] = useState('');
   const [anchorSuccess, setAnchorSuccess] = useState('');
 
+  // EIP-712 Consent states
+  const [consentSubmitting, setConsentSubmitting] = useState(false);
+  const [consentError, setConsentError] = useState('');
+  const [consentSuccess, setConsentSuccess] = useState('');
+
   const fetchAllDetails = async () => {
     try {
       setLoading(true);
@@ -153,6 +158,34 @@ const ApplicationDetails = () => {
     }
   };
 
+  const handleSignConsent = async () => {
+    if (!window.ethereum) {
+      setConsentError('MetaMask or Web3 wallet extension not detected. Please install MetaMask to sign EIP-712 consent.');
+      return;
+    }
+    setConsentSubmitting(true);
+    setConsentError('');
+    setConsentSuccess('');
+    try {
+      const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+      const account = accounts[0];
+      const typedData = await blockchainApi.getConsentMessage(id);
+
+      const signature = await window.ethereum.request({
+        method: 'eth_signTypedData_v4',
+        params: [account, JSON.stringify(typedData)],
+      });
+
+      await blockchainApi.submitConsent(id, { signature });
+      setConsentSuccess('EIP-712 borrower consent cryptographically signed and recorded on-chain.');
+      fetchAllDetails();
+    } catch (err) {
+      setConsentError(err.message || err.response?.data?.detail || 'Consent signing failed.');
+    } finally {
+      setConsentSubmitting(false);
+    }
+  };
+
   const handleMakeDecision = async (decisionChoice) => {
     try {
       setDecisionSubmitting(true);
@@ -180,6 +213,12 @@ const ApplicationDetails = () => {
     switch (status) {
       case 'APPROVED':
         return <span className="badge badge-approved" style={{ fontSize: '0.875rem' }}>Approved</span>;
+      case 'DISBURSED':
+        return <span className="badge badge-success" style={{ fontSize: '0.875rem' }}>Disbursed</span>;
+      case 'CLOSED':
+        return <span className="badge badge-secondary" style={{ fontSize: '0.875rem' }}>Closed</span>;
+      case 'DEFAULTED':
+        return <span className="badge badge-danger" style={{ fontSize: '0.875rem' }}>Defaulted</span>;
       case 'MANUAL_REVIEW':
         return <span className="badge badge-manual-review" style={{ fontSize: '0.875rem' }}>Manual Review</span>;
       case 'FRAUD_REVIEW':
@@ -192,6 +231,198 @@ const ApplicationDetails = () => {
       default:
         return <span className="badge badge-pending" style={{ fontSize: '0.875rem' }}>Pending</span>;
     }
+  };
+
+  const renderLifecycleStepper = () => {
+    if (!loan) return null;
+    const steps = [
+      { key: 'SUBMITTED', label: '1. Submitted', active: true },
+      { 
+        key: 'REVIEW', 
+        label: '2. Underwriting Review', 
+        active: ['APPROVED_FOR_PROCESSING', 'MANUAL_REVIEW', 'FRAUD_REVIEW', 'APPROVED', 'DISBURSED', 'CLOSED', 'DEFAULTED'].includes(loan.status) 
+      },
+      { 
+        key: 'DECISION', 
+        label: loan.status === 'REJECTED' ? '3. Rejected' : '3. Approved', 
+        active: ['APPROVED', 'DISBURSED', 'CLOSED', 'DEFAULTED', 'REJECTED'].includes(loan.status),
+        failed: loan.status === 'REJECTED'
+      },
+      { 
+        key: 'DISBURSED', 
+        label: '4. Disbursed', 
+        active: ['DISBURSED', 'CLOSED', 'DEFAULTED'].includes(loan.status) 
+      },
+      { 
+        key: 'CLOSED', 
+        label: loan.status === 'DEFAULTED' ? '5. Defaulted' : '5. Closed', 
+        active: ['CLOSED', 'DEFAULTED'].includes(loan.status),
+        failed: loan.status === 'DEFAULTED'
+      },
+    ];
+
+    return (
+      <div className="card" style={{ marginBottom: '1.5rem', padding: '1.5rem' }}>
+        <h3 style={{ fontSize: '1.1rem', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <Clock size={18} color="#1e40af" />
+          <span>Loan Lifecycle Progression</span>
+        </h3>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative', overflowX: 'auto', paddingBottom: '0.5rem' }}>
+          {steps.map((st, idx) => {
+            const isCompleted = st.active;
+            const isFailed = st.failed;
+
+            return (
+              <div key={st.key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1, minWidth: '110px', position: 'relative' }}>
+                <div style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '50%',
+                  backgroundColor: isFailed ? '#ef4444' : (isCompleted ? '#10b981' : '#e2e8f0'),
+                  color: isCompleted || isFailed ? '#ffffff' : '#64748b',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontWeight: 700,
+                  fontSize: '0.85rem',
+                  marginBottom: '0.5rem',
+                  zIndex: 2,
+                }}>
+                  {isFailed ? '✕' : (isCompleted ? '✓' : idx + 1)}
+                </div>
+                <div style={{
+                  fontSize: '0.775rem',
+                  fontWeight: isCompleted ? 600 : 500,
+                  color: isFailed ? '#ef4444' : (isCompleted ? '#0f172a' : '#94a3b8'),
+                  textAlign: 'center',
+                }}>
+                  {st.label}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderBorrowerConsentCard = () => {
+    if (!loan) return null;
+    const isConsentRecorded = Boolean(loan.borrower_consent_signature);
+
+    return (
+      <div className="card" style={{ marginBottom: '1.5rem', borderLeft: '4px solid #0284c7' }}>
+        <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <FileCheck size={20} color="#0284c7" />
+            <h3 style={{ fontSize: '1.15rem' }}>EIP-712 Borrower Consent & Non-Repudiation</h3>
+          </div>
+          <div>
+            {isConsentRecorded ? (
+              <span className="badge badge-success">
+                <CheckCircle2 size={13} style={{ marginRight: '4px' }} />
+                CONSENT SIGNED
+              </span>
+            ) : (
+              <span className="badge badge-warning">
+                <Clock size={13} style={{ marginRight: '4px' }} />
+                PENDING SIGNATURE
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div style={{ padding: '1.5rem' }}>
+          {consentSuccess && (
+            <div className="alert alert-success" style={{ marginBottom: '1rem' }}>
+              <CheckCircle2 size={18} />
+              <div>{consentSuccess}</div>
+            </div>
+          )}
+
+          {consentError && (
+            <div className="alert alert-danger" style={{ marginBottom: '1rem' }}>
+              <AlertTriangle size={18} />
+              <div>{consentError}</div>
+            </div>
+          )}
+
+          <p style={{ fontSize: '0.875rem', color: '#475569', marginBottom: '1rem' }}>
+            Under DPDP Act and Smart Contract Registry rules, borrowers sign an off-chain EIP-712 typed data message containing the loan ID and application hash. This provides cryptographically verifiable proof of consent without gas fees.
+          </p>
+
+          {isConsentRecorded ? (
+            <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '0.75rem 1rem' }}>
+              <span style={{ fontSize: '0.75rem', color: '#166534', fontWeight: 600, textTransform: 'uppercase' }}>
+                Recorded EIP-712 Cryptographic Signature:
+              </span>
+              <div style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: '#14532d', wordBreak: 'break-all', marginTop: '0.25rem' }}>
+                {loan.borrower_consent_signature}
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+              <div style={{ fontSize: '0.825rem', color: '#64748b' }}>
+                Connect your linked Web3 wallet (MetaMask) to sign the standardized EIP-712 consent message.
+              </div>
+              <button
+                onClick={handleSignConsent}
+                className="btn btn-primary btn-sm"
+                disabled={consentSubmitting}
+              >
+                {consentSubmitting ? 'Awaiting Signature in Wallet...' : 'Sign Consent with MetaMask (EIP-712)'}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderPrivacyVisualizerCard = () => {
+    return (
+      <div className="card" style={{ marginBottom: '1.5rem' }}>
+        <div className="card-header" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <ShieldCheck size={20} color="#1e40af" />
+          <h3 style={{ fontSize: '1.15rem' }}>Cryptographic Privacy & Data Architecture</h3>
+        </div>
+
+        <div style={{ padding: '1.5rem' }}>
+          <p style={{ fontSize: '0.875rem', color: '#475569', marginBottom: '1.25rem' }}>
+            JanSeva enforces a zero-knowledge, privacy-preserving hybrid architecture: Private PII is securely encrypted off-chain, while public verifiable cryptographic commitments are anchored to the Ethereum EVM.
+          </p>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+            {/* Left: Private Off-Chain */}
+            <div style={{ border: '1px solid #fed7aa', backgroundColor: '#fffaf0', borderRadius: '8px', padding: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                <span className="badge badge-warning" style={{ fontWeight: 700 }}>OFF-CHAIN PRIVATE (PostgreSQL)</span>
+              </div>
+              <ul style={{ fontSize: '0.825rem', color: '#7c2d12', paddingLeft: '1.25rem', margin: 0, lineHeight: 1.6 }}>
+                <li><strong>Personal Identity:</strong> Legal Name & Mobile encrypted via AES-256-GCM.</li>
+                <li><strong>Government ID:</strong> Raw National ID (Aadhaar) discarded; salted HMAC-SHA256 stored.</li>
+                <li><strong>Financial Ratios:</strong> Monthly income, credit bureau score, tenure.</li>
+                <li><strong>DPDP Right to Erasure:</strong> Personal PII can be permanently purged without altering financial history.</li>
+              </ul>
+            </div>
+
+            {/* Right: Public On-Chain */}
+            <div style={{ border: '1px solid #bbf7d0', backgroundColor: '#f0fdf4', borderRadius: '8px', padding: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                <span className="badge badge-success" style={{ fontWeight: 700 }}>ON-CHAIN PUBLIC (Smart Contract)</span>
+              </div>
+              <ul style={{ fontSize: '0.825rem', color: '#14532d', paddingLeft: '1.25rem', margin: 0, lineHeight: 1.6 }}>
+                <li><strong>Canonical Hash:</strong> Salted HMAC-SHA256 commitment of loan snapshot.</li>
+                <li><strong>Risk Assessment:</strong> EIP-712 Oracle-signed risk code (0=LOW, 1=MED, 2=HIGH).</li>
+                <li><strong>Model Governance:</strong> Cryptographic SHA-256 hash of ML model weights.</li>
+                <li><strong>Non-Repudiation:</strong> Borrower EIP-712 consent signature hash.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   // Render Admin Decision Controls
@@ -787,8 +1018,17 @@ const ApplicationDetails = () => {
         </div>
       </div>
 
+      {/* Lifecycle Progression Stepper */}
+      {renderLifecycleStepper()}
+
+      {/* Borrower EIP-712 Consent Card */}
+      {renderBorrowerConsentCard()}
+
       {/* Admin Loan Decision Workflow Card */}
       {renderAdminDecisionCard()}
+
+      {/* Cryptographic Privacy Architecture Card */}
+      {renderPrivacyVisualizerCard()}
 
       {/* Machine Learning Risk Evaluation Card */}
       {renderRiskCard()}

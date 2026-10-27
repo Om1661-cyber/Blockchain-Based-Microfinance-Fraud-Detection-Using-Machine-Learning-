@@ -50,30 +50,125 @@ const Navbar = () => {
                 <span>Dashboard</span>
               </NavLink>
 
-              {user?.role !== 'ADMIN' && (
-                <NavLink 
-                  to="/apply-loan" 
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                >
-                  <FilePlus size={17} />
-                  <span>Apply for Loan</span>
-                </NavLink>
+              {/* Borrower-specific links */}
+              {user?.role === 'BORROWER' && (
+                <>
+                  <NavLink 
+                    to="/apply-loan" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <FilePlus size={17} />
+                    <span>Apply Loan</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/applications" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <FileText size={17} />
+                    <span>My Applications</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/kyc" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>KYC Profile</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/privacy" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>Privacy Center</span>
+                  </NavLink>
+                </>
               )}
 
-              <NavLink 
-                to="/applications" 
-                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-              >
-                <FileText size={17} />
-                <span>{user?.role === 'ADMIN' ? 'Review Applications' : 'My Applications'}</span>
-              </NavLink>
+              {/* Loan Officer links */}
+              {user?.role === 'LOAN_OFFICER' && (
+                <>
+                  <NavLink 
+                    to="/reviewer-queue" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>Review Queue</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/kyc" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>KYC Verification</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/applications" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <FileText size={17} />
+                    <span>Applications</span>
+                  </NavLink>
+                </>
+              )}
+
+              {/* Auditor & Regulator links */}
+              {['AUDITOR', 'REGULATOR'].includes(user?.role) && (
+                <>
+                  <NavLink 
+                    to="/applications" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <FileText size={17} />
+                    <span>Applications</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/audit-logs" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>Audit Trail</span>
+                  </NavLink>
+                </>
+              )}
+
+              {/* Admin links */}
+              {user?.role === 'ADMIN' && (
+                <>
+                  <NavLink 
+                    to="/reviewer-queue" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>Review Queue</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/kyc" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>KYC Queue</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/applications" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <FileText size={17} />
+                    <span>Applications</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/audit-logs" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>Audit Logs</span>
+                  </NavLink>
+                  <NavLink 
+                    to="/privacy" 
+                    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  >
+                    <span>Privacy</span>
+                  </NavLink>
+                </>
+              )}
 
               <WalletConnect />
 
               {/* User Profile Badge */}
               <div className="user-badge">
                 <UserIcon size={15} color="#1e40af" />
-                <span>{user?.name || (user?.role === 'ADMIN' ? 'Administrator' : 'Borrower')}</span>
+                <span>{user?.name || user?.role}</span>
                 <span className="role-pill">{user?.role || 'BORROWER'}</span>
               </div>
 

@@ -11,6 +11,10 @@ import Dashboard from './pages/Dashboard';
 import ApplyLoan from './pages/ApplyLoan';
 import Applications from './pages/Applications';
 import ApplicationDetails from './pages/ApplicationDetails';
+import KYCSubmission from './pages/KYCSubmission';
+import ReviewerQueue from './pages/ReviewerQueue';
+import PrivacyCenter from './pages/PrivacyCenter';
+import AuditLogViewer from './pages/AuditLogViewer';
 
 function App() {
   return (
@@ -25,7 +29,7 @@ function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
 
-              {/* Protected Borrower Routes */}
+              {/* Protected Routes */}
               <Route
                 path="/dashboard"
                 element={
@@ -37,7 +41,7 @@ function App() {
               <Route
                 path="/apply-loan"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['BORROWER', 'ADMIN']}>
                     <ApplyLoan />
                   </ProtectedRoute>
                 }
@@ -55,6 +59,38 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <ApplicationDetails />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/kyc"
+                element={
+                  <ProtectedRoute>
+                    <KYCSubmission />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/reviewer-queue"
+                element={
+                  <ProtectedRoute allowedRoles={['ADMIN', 'LOAN_OFFICER']}>
+                    <ReviewerQueue />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/privacy"
+                element={
+                  <ProtectedRoute>
+                    <PrivacyCenter />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/audit-logs"
+                element={
+                  <ProtectedRoute allowedRoles={['ADMIN', 'AUDITOR', 'REGULATOR']}>
+                    <AuditLogViewer />
                   </ProtectedRoute>
                 }
               />

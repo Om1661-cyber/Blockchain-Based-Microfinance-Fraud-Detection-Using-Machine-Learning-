@@ -109,7 +109,7 @@ export const walletApi = {
   },
 };
 
-// Blockchain Audit & Verification Endpoints (Phase 7)
+// Blockchain Audit & Verification Endpoints
 export const blockchainApi = {
   getStatus: async () => {
     const response = await api.get('/api/blockchain/status');
@@ -127,6 +127,20 @@ export const blockchainApi = {
     const response = await api.post(`/api/blockchain/register/${loanId}`);
     return response.data;
   },
+  getConsentMessage: async (loanId) => {
+    const response = await api.get(`/api/blockchain/consent-message/${loanId}`);
+    return response.data;
+  },
+  submitConsent: async (loanId, payload) => {
+    const response = await api.post(`/api/blockchain/consent/${loanId}`, payload);
+    return response.data;
+  },
+  getReconciliationStatus: async () => {
+    const response = await api.get('/api/blockchain/reconciliation/status');
+    return response.data;
+  },
+};
+
 // KYC Identity Verification Endpoints
 export const kycApi = {
   submitKYC: async (kycData) => {
@@ -147,6 +161,36 @@ export const kycApi = {
   },
   rejectKYC: async (profileId, reason) => {
     const response = await api.patch(`/api/kyc/${profileId}/reject`, { reason });
+    return response.data;
+  },
+};
+
+// Privacy & DPDP Act Endpoints
+export const privacyApi = {
+  recordConsent: async (consentType, granted = true) => {
+    const response = await api.post('/api/privacy/consent', { consent_type: consentType, granted });
+    return response.data;
+  },
+  getConsents: async () => {
+    const response = await api.get('/api/privacy/consents');
+    return response.data;
+  },
+  exportData: async () => {
+    const response = await api.get('/api/privacy/export');
+    return response.data;
+  },
+  anonymize: async () => {
+    const response = await api.post('/api/privacy/anonymize');
+    return response.data;
+  },
+};
+
+// Audit Trail Endpoints
+export const auditApi = {
+  getLogs: async (page = 1, pageSize = 20, action = null) => {
+    const params = { page, page_size: pageSize };
+    if (action) params.action = action;
+    const response = await api.get('/api/audit/', { params });
     return response.data;
   },
 };

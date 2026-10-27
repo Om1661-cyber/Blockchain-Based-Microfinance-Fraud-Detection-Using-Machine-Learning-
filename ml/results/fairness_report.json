@@ -1,0 +1,79 @@
+{
+  "audit_timestamp": "2026-10-27T07:13:24.770396+00:00",
+  "evaluation_samples": 7500,
+  "high_risk_threshold_evaluated": 60,
+  "age_fairness": {
+    "group_metrics": {
+      "Mature / Senior (>45)": {
+        "sample_count": 1276,
+        "approved_count": 1183,
+        "approval_rate": 0.9271,
+        "fraud_flagged_rate": 0.0729,
+        "false_positive_rate": 0.0139
+      },
+      "Prime Working Age (25-45)": {
+        "sample_count": 4911,
+        "approved_count": 4468,
+        "approval_rate": 0.9098,
+        "fraud_flagged_rate": 0.0902,
+        "false_positive_rate": 0.0277
+      },
+      "Young Adult (<25)": {
+        "sample_count": 1313,
+        "approved_count": 1180,
+        "approval_rate": 0.8987,
+        "fraud_flagged_rate": 0.1013,
+        "false_positive_rate": 0.0341
+      }
+    },
+    "disparate_impact_ratio": 0.9694,
+    "adverse_impact_flagged": false,
+    "four_fifths_threshold": 0.8,
+    "status": "PASS"
+  },
+  "employment_fairness": {
+    "group_metrics": {
+      "Daily Wage": {
+        "sample_count": 1239,
+        "approved_count": 1154,
+        "approval_rate": 0.9314,
+        "fraud_flagged_rate": 0.0686,
+        "false_positive_rate": 0.0198
+      },
+      "Informal/Gig": {
+        "sample_count": 812,
+        "approved_count": 722,
+        "approval_rate": 0.8892,
+        "fraud_flagged_rate": 0.1108,
+        "false_positive_rate": 0.0283
+      },
+      "Salaried": {
+        "sample_count": 2451,
+        "approved_count": 2224,
+        "approval_rate": 0.9074,
+        "fraud_flagged_rate": 0.0926,
+        "false_positive_rate": 0.029
+      },
+      "Self-Employed": {
+        "sample_count": 2712,
+        "approved_count": 2464,
+        "approval_rate": 0.9086,
+        "fraud_flagged_rate": 0.0914,
+        "false_positive_rate": 0.0278
+      },
+      "Unemployed": {
+        "sample_count": 286,
+        "approved_count": 267,
+        "approval_rate": 0.9336,
+        "fraud_flagged_rate": 0.0664,
+        "false_positive_rate": 0.0139
+      }
+    },
+    "disparate_impact_ratio": 0.9524,
+    "adverse_impact_flagged": false,
+    "four_fifths_threshold": 0.8,
+    "status": "PASS"
+  },
+  "overall_adverse_impact_warning": false,
+  "methodology": "Four-Fifths (80%) Rule: Adverse impact is indicated if the approval rate of any demographic subgroup is less than 80% of the subgroup with the highest approval rate. Compliance standard: Equal Credit Opportunity Act (ECOA) Reg B / RBI fair lending guidelines."
+}

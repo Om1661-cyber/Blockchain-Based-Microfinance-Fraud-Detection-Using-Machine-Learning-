@@ -1,0 +1,78 @@
+{
+  "timestamp": "2026-10-27T07:13:24.841019+00:00",
+  "baseline_samples": 7500,
+  "inference_samples": 1000,
+  "features_evaluated": 10,
+  "feature_metrics": {
+    "age": {
+      "type": "numerical",
+      "psi": 0.0031,
+      "ks_statistic": 0.0209,
+      "ks_pvalue": 0.826723,
+      "status": "STABLE"
+    },
+    "monthly_income": {
+      "type": "numerical",
+      "psi": 0.008,
+      "ks_statistic": 0.0214,
+      "ks_pvalue": 0.806095,
+      "status": "STABLE"
+    },
+    "loan_amount": {
+      "type": "numerical",
+      "psi": 0.0132,
+      "ks_statistic": 0.0209,
+      "ks_pvalue": 0.826723,
+      "status": "STABLE"
+    },
+    "loan_duration_months": {
+      "type": "numerical",
+      "psi": 0.0029,
+      "ks_statistic": 0.0231,
+      "ks_pvalue": 0.72727,
+      "status": "STABLE"
+    },
+    "existing_loans": {
+      "type": "numerical",
+      "psi": 0.001,
+      "ks_statistic": 0.0113,
+      "ks_pvalue": 0.999832,
+      "status": "STABLE"
+    },
+    "previous_defaults": {
+      "type": "numerical",
+      "psi": 0.0024,
+      "ks_statistic": 0.0187,
+      "ks_pvalue": 0.912851,
+      "status": "STABLE"
+    },
+    "credit_score": {
+      "type": "numerical",
+      "psi": 0.0102,
+      "ks_statistic": 0.0389,
+      "ks_pvalue": 0.135703,
+      "status": "STABLE"
+    },
+    "recent_applications": {
+      "type": "numerical",
+      "psi": 0.0011,
+      "ks_statistic": 0.0152,
+      "ks_pvalue": 0.985223,
+      "status": "STABLE"
+    },
+    "employment_type": {
+      "type": "categorical",
+      "psi": 0.0024,
+      "status": "STABLE"
+    },
+    "repayment_history": {
+      "type": "categorical",
+      "psi": 0.0058,
+      "status": "STABLE"
+    }
+  },
+  "moderate_drift_features": [],
+  "severe_drift_features": [],
+  "overall_status": "HEALTHY",
+  "retraining_recommended": false
+}

@@ -1,8 +1,11 @@
 {
-  "model_name": "Logistic Regression",
-  "model_version": "fraud-model-v1",
+  "model_name": "Calibrated Logistic Regression",
+  "model_version": "fraud-model-v2",
+  "model_hash": "b4c6fe935f40677ac9d611e505c1deaa21f8c99eb02e1c397ac2194893d7dccf",
   "dataset_filename": "microfinance_fraud_dataset.csv",
-  "training_date": "2026-10-27T06:27:26.939777+00:00",
+  "dataset_hash": "42c18b271628efb6f8bd0a2ac425c4555d0cb7058a62b5b5cabd5376e75177ee",
+  "anomaly_model_hash": "d8023f1e7ec89c92fa48f11221918d232413d5d3ff42e8d491623edb628c0223",
+  "training_date": "2026-10-27T07:13:24.694035+00:00",
   "random_seed": 42,
   "features": {
     "numerical": [
@@ -49,42 +52,63 @@
     "test_fraud_prevalence": 0.2227
   },
   "model_selection": {
-    "selected_model": "Logistic Regression",
-    "selection_rationale": "Logistic Regression achieved better overall performance with ROC-AUC = 0.7905 and F1-score = 0.5443."
+    "selected_model": "Calibrated Logistic Regression",
+    "selection_rationale": "Calibrated Logistic Regression achieved better calibrated performance with ROC-AUC = 0.7905 and Brier score = 0.1316."
   },
   "evaluation_metrics": {
     "logistic_regression": {
-      "accuracy": 0.7533,
-      "precision": 0.4623,
-      "recall": 0.6617,
-      "f1_score": 0.5443,
+      "accuracy": 0.8187,
+      "precision": 0.6722,
+      "recall": 0.3623,
+      "f1_score": 0.4708,
       "roc_auc": 0.7905,
+      "brier_score": 0.1316,
       "confusion_matrix": {
-        "tn": 909,
-        "fp": 257,
-        "fn": 113,
-        "tp": 221
+        "tn": 1107,
+        "fp": 59,
+        "fn": 213,
+        "tp": 121
       }
     },
     "random_forest": {
-      "accuracy": 0.7953,
-      "precision": 0.5434,
-      "recall": 0.506,
-      "f1_score": 0.524,
-      "roc_auc": 0.7741,
+      "accuracy": 0.816,
+      "precision": 0.6495,
+      "recall": 0.3772,
+      "f1_score": 0.4773,
+      "roc_auc": 0.7778,
+      "brier_score": 0.1355,
       "confusion_matrix": {
-        "tn": 1024,
-        "fp": 142,
-        "fn": 165,
-        "tp": 169
+        "tn": 1098,
+        "fp": 68,
+        "fn": 208,
+        "tp": 126
       }
     }
   },
-  "risk_thresholds": {
-    "LOW": "risk_score < 30",
-    "MEDIUM": "30 <= risk_score < 70",
-    "HIGH": "risk_score >= 70"
+  "calibration": {
+    "method": "sigmoid",
+    "cv_folds": 5,
+    "brier_score": 0.1316
   },
-  "probability_calibration_notice": "Logistic Regression produces continuous probability estimates that are suitable for converting to a prototype risk score. Probability calibration has not been independently validated in this prototype.",
-  "academic_notice": "The ML model is trained and evaluated on synthetic data generated for prototype development. The results demonstrate technical feasibility and must not be interpreted as real-world fraud-detection performance."
+  "cost_matrix": {
+    "cost_false_negative_inr": 25000.0,
+    "cost_false_positive_inr": 1500.0,
+    "cost_true_positive_inr": 300.0,
+    "cost_true_negative_inr": 0.0,
+    "optimal_probability_threshold": 0.05,
+    "min_total_cost_inr": 1830900.0,
+    "threshold_low": 20,
+    "threshold_high": 60
+  },
+  "numeric_thresholds": {
+    "threshold_low": 20,
+    "threshold_high": 60,
+    "optimal_probability": 0.05
+  },
+  "risk_thresholds": {
+    "LOW": "risk_score < 20",
+    "MEDIUM": "20 <= risk_score < 60",
+    "HIGH": "risk_score >= 60"
+  },
+  "disclaimer": "The model is trained on a synthetic microfinance dataset calibrated to realistic Indian Rupee (INR) income and loan scales. Results demonstrate mathematical and system integrity."
 }

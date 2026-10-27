@@ -36,7 +36,10 @@ class FraudPrediction(Base):
     fraud_probability = Column(Float, nullable=False)
     risk_score = Column(Float, nullable=False)  # 0 to 100
     risk_level = Column(Enum(RiskLevel, name="risk_level_enum"), nullable=False, index=True)
-    model_version = Column(String(50), default="fraud-model-v1", nullable=False)
+    credit_risk_score = Column(Float, nullable=True)  # Calibrated credit default risk (0-100)
+    anomaly_score = Column(Float, nullable=True)  # Behavioral anomaly score from Isolation Forest (0-100)
+    model_version = Column(String(50), default="fraud-model-v2", nullable=False)
+    model_hash = Column(String(66), nullable=True)  # SHA-256 hash of model artifact
     rule_flags = Column(JSON, nullable=True, default=list)
     flagged_for_manual_review = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)

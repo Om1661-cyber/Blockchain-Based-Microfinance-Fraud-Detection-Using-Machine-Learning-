@@ -42,6 +42,34 @@ class Settings(BaseSettings):
     RISK_THRESHOLD_LOW: int = 30
     RISK_THRESHOLD_HIGH: int = 70
 
+    @property
+    def effective_risk_threshold_low(self) -> int:
+        for path in [BASE_DIR.parent / "ml" / "models" / "model_metadata.json", BASE_DIR / "ml" / "models" / "model_metadata.json"]:
+            if path.exists():
+                try:
+                    import json
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        if "numeric_thresholds" in data and "threshold_low" in data["numeric_thresholds"]:
+                            return int(data["numeric_thresholds"]["threshold_low"])
+                except Exception:
+                    pass
+        return self.RISK_THRESHOLD_LOW
+
+    @property
+    def effective_risk_threshold_high(self) -> int:
+        for path in [BASE_DIR.parent / "ml" / "models" / "model_metadata.json", BASE_DIR / "ml" / "models" / "model_metadata.json"]:
+            if path.exists():
+                try:
+                    import json
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        if "numeric_thresholds" in data and "threshold_high" in data["numeric_thresholds"]:
+                            return int(data["numeric_thresholds"]["threshold_high"])
+                except Exception:
+                    pass
+        return self.RISK_THRESHOLD_HIGH
+
     # Blockchain
     BLOCKCHAIN_RPC_URL: str = "http://127.0.0.1:8545"
     BLOCKCHAIN_NETWORK_NAME: str = "Anvil Local EVM"

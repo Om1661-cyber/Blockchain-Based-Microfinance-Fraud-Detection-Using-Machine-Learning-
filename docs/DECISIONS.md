@@ -60,3 +60,36 @@ This document records key technical decisions, trade-offs, and rationale adopted
 - **Decision:** Added `groups` and `group_members` tables and REST endpoints supporting cooperative peer-guarantee lending circles, with optional `group_id` linkage on loan applications.
 - **Rationale:** Core microfinance tenet (Joint Liability Groups / Grameen model), allowing community peer enforcement and collective credit history tracking.
 
+---
+
+## Phase 3: Calibrated ML Pipeline, Anomaly Detection & Model Governance
+
+### 1. Dual-Stage Architecture: Credit Default Risk vs. Behavioral Anomaly Detection
+- **Decision:** Decoupled probabilistic default risk from behavioral anomaly detection. Stage 1 estimates credit default risk via a calibrated classifier (`fraud_model.pkl`). Stage 2 computes an unsupervised behavioral anomaly score via `IsolationForest` (`anomaly_model.pkl`) analyzing debt load, velocity spikes, and loan-to-income mismatch. Composite score = $0.65 \times \text{CreditRisk} + 0.35 \times \text{AnomalyScore}$.
+- **Rationale:** A borrower may have high credit default risk due to poverty (which is credit risk, not intentional fraud), or low default risk but anomalous burst behavior (potential identity syndicate or loan stacking). Separating the concepts provides clearer actionable signals to underwriters.
+
+### 2. Probability Calibration via CalibratedClassifierCV
+- **Decision:** Fitted classifiers are wrapped with `CalibratedClassifierCV(method="sigmoid", cv=5)` to guarantee empirical reliability of predicted default probabilities. Validated via Brier score loss (0.1316) and reliability diagrams (`ml/results/calibration_curve.png`).
+- **Rationale:** Raw decision forest or uncalibrated probabilities tend to be overconfident or poorly scaled near boundaries. Calibrated probabilities represent genuine empirical frequencies required for cost-matrix optimization.
+
+### 3. Cost-Matrix Threshold Optimization
+- **Decision:** Replaced arbitrary 30/70 thresholds with cost-matrix optimization derived in `ml/train.py`:
+  - Cost(FN - Missed Fraud): ₹25,000 (principal write-off)
+  - Cost(FP - Manual Review): ₹1,500 (underwriting friction & investigator time)
+  - Optimal probability boundary evaluated across $t \in [0.05, 0.95]$ to minimize total operational loss.
+  - Derived thresholds persisted in `model_metadata.json` and dynamically loaded by backend `Settings.effective_risk_threshold_low` and `Settings.effective_risk_threshold_high`.
+- **Rationale:** Operational decisions must reflect financial asymmetry: an undetected fraudulent loan costs orders of magnitude more than manual review friction. Hardcoded academic thresholds fail to minimize institution loss.
+
+### 4. Algorithmic Fairness Audit & Compliance
+- **Decision:** Created `ml/fairness.py` measuring approval rates, positive rates, and false-positive rates (FPR) across age cohorts (<25, 25-45, >45) and employment sectors. Enforced the Equal Credit Opportunity Act (ECOA) and US EEOC Four-Fifths (80%) disparate impact standard (Disparate Impact Ratio >= 0.80).
+- **Rationale:** Ensures fair lending practices, preventing automated discriminatory bias against vulnerable demographics such as youth borrowers or informal agricultural workers.
+
+### 5. Distribution Drift Monitoring (PSI & KS Test)
+- **Decision:** Implemented `ml/monitor.py` calculating Population Stability Index (PSI) and Kolmogorov-Smirnov (KS) statistics comparing inference feature distributions against the training baseline. Flags moderate (PSI >= 0.10) and critical (PSI >= 0.25) distribution drift.
+- **Rationale:** Detects macro-economic shifts, population changes, and seasonal variations before model degradation compromises risk decisions.
+
+### 6. Cryptographic Model Governance
+- **Decision:** Computed deterministic SHA-256 hashes for the model artifact, dataset, and anomaly model. Stored `model_version` ("fraud-model-v2") and `model_hash` in `model_metadata.json` and persisted them in PostgreSQL on every `fraud_predictions` record.
+- **Rationale:** Guarantees end-to-end provenance and auditability. Underwriters and regulators can cryptographically prove which model version and weights generated every historical decision.
+
+

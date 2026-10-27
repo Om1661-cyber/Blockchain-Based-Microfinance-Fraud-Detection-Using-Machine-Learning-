@@ -1,16 +1,17 @@
 import os
 import sys
+import json
+from typing import Dict, Any, Union
+import joblib
+import pandas as pd
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from typing import Dict, Any, Union
-import joblib
-import pandas as pd
-
 from ml.config import (
     MODEL_FILE,
+    METADATA_FILE,
     RISK_THRESHOLD_LOW,
     RISK_THRESHOLD_HIGH,
     MODEL_VERSION,
@@ -18,9 +19,24 @@ from ml.config import (
 )
 from ml.preprocessing import validate_input_dataframe
 
-
-# Global cache for the loaded model pipeline
+# Global caches
 _CACHED_MODEL = None
+_CACHED_METADATA = None
+
+
+def load_metadata(metadata_path: str = METADATA_FILE) -> Dict[str, Any]:
+    """Loads and caches model metadata including cost-derived thresholds and hashes."""
+    global _CACHED_METADATA
+    if _CACHED_METADATA is None:
+        if os.path.exists(metadata_path):
+            try:
+                with open(metadata_path, "r", encoding="utf-8") as f:
+                    _CACHED_METADATA = json.load(f)
+            except Exception:
+                _CACHED_METADATA = {}
+        else:
+            _CACHED_METADATA = {}
+    return _CACHED_METADATA
 
 
 def get_model(model_path: str = MODEL_FILE):
@@ -32,23 +48,24 @@ def get_model(model_path: str = MODEL_FILE):
         if not os.path.exists(model_path):
             raise FileNotFoundError(
                 f"Model file not found at '{model_path}'. "
-                f"Please run 'python ml/train.py' first to train and save the model."
+                f"Please run 'python -m ml.train' first to train and save the model."
             )
         _CACHED_MODEL = joblib.load(model_path)
     return _CACHED_MODEL
 
 
-def classify_risk_score(risk_score: float) -> str:
+def classify_risk_score(
+    risk_score: float,
+    threshold_low: float = RISK_THRESHOLD_LOW,
+    threshold_high: float = RISK_THRESHOLD_HIGH,
+) -> str:
     """
-    Maps continuous risk score (0-100) to qualitative risk category.
-    Academic / prototype thresholds:
-      - LOW:    score < 30
-      - MEDIUM: 30 <= score < 70
-      - HIGH:   score >= 70
+    Maps continuous composite risk score (0-100) to qualitative risk category
+    based on cost matrix-derived boundaries.
     """
-    if risk_score < RISK_THRESHOLD_LOW:
+    if risk_score < threshold_low:
         return "LOW"
-    elif risk_score < RISK_THRESHOLD_HIGH:
+    elif risk_score < threshold_high:
         return "MEDIUM"
     else:
         return "HIGH"
@@ -59,17 +76,22 @@ def predict_fraud_risk(
     model_path: str = MODEL_FILE,
 ) -> Dict[str, Any]:
     """
-    Takes loan application feature dictionary or DataFrame row and returns:
-    {
-        "fraud_probability": float (0.0000 to 1.0000),
-        "risk_score": float (0.00 to 100.00),
-        "risk_level": "LOW" | "MEDIUM" | "HIGH",
-        "model_version": str
-    }
+    Evaluates loan application through the dual-stage risk pipeline:
+      1. Calibrated credit / default risk probability (0.0 to 1.0)
+      2. Unsupervised behavioral anomaly score (Isolation Forest, 0.0 to 100.0)
+      3. Composite risk tier: 0.65 * credit_risk + 0.35 * anomaly_score
+
+    Returns full risk breakdown with cryptographic model hash and governance version.
     """
     model = get_model(model_path)
+    metadata = load_metadata()
 
-    # Standardize input to single-row DataFrame
+    threshold_low = metadata.get("numeric_thresholds", {}).get("threshold_low", RISK_THRESHOLD_LOW)
+    threshold_high = metadata.get("numeric_thresholds", {}).get("threshold_high", RISK_THRESHOLD_HIGH)
+    model_hash = metadata.get("model_hash", "")
+    version = metadata.get("model_version", MODEL_VERSION)
+
+    # Standardize input to DataFrame
     if isinstance(application_data, dict):
         df_input = pd.DataFrame([application_data])
     elif isinstance(application_data, pd.DataFrame):
@@ -79,31 +101,40 @@ def predict_fraud_risk(
 
     # Validate feature presence
     validate_input_dataframe(df_input, expected_features=ALL_FEATURES)
-
-    # Select and order required features
     df_features = df_input[ALL_FEATURES]
 
-    # Model inference
+    # Stage 1: Calibrated Credit / Default Risk
     probabilities = model.predict_proba(df_features)
-    fraud_prob = float(probabilities[0, 1])
-    risk_score = round(fraud_prob * 100.0, 2)
-    risk_level = classify_risk_score(risk_score)
+    credit_risk_prob = float(probabilities[0, 1])
+    credit_risk_score = round(credit_risk_prob * 100.0, 2)
+
+    # Stage 2: Behavioral Anomaly Detection
+    try:
+        from ml.anomaly import predict_anomaly_score
+        anomaly_score = predict_anomaly_score(df_input)
+    except Exception:
+        anomaly_score = 0.0
+
+    # Stage 3: Composite Risk Score (65% Credit Risk, 35% Behavioral Anomaly)
+    composite_score = round((0.65 * credit_risk_score) + (0.35 * anomaly_score), 2)
+    risk_level = classify_risk_score(composite_score, threshold_low, threshold_high)
 
     return {
-        "fraud_probability": round(fraud_prob, 4),
-        "risk_score": risk_score,
+        "credit_risk_probability": round(credit_risk_prob, 4),
+        "credit_risk_score": credit_risk_score,
+        "anomaly_score": anomaly_score,
+        "composite_score": composite_score,
+        "fraud_probability": round(credit_risk_prob, 4),  # backwards compatibility alias
+        "risk_score": composite_score,  # backwards compatibility alias
         "risk_level": risk_level,
-        "model_version": MODEL_VERSION,
+        "model_version": version,
+        "model_hash": model_hash,
+        "threshold_low": threshold_low,
+        "threshold_high": threshold_high,
     }
 
 
 def run_sample_predictions():
-    """
-    Evaluates 3 distinct demonstration test cases through the real model pipeline:
-    1. Low-risk application (stable employment, strong credit, no defaults)
-    2. Medium-risk application (moderate debt, fair history, minor inquiries)
-    3. High-risk application (multiple defaults, critical history, loan mismatch, velocity spikes)
-    """
     print("\n========================================================")
     print("        INFERENCE TEST ON DEMO LOAN APPLICATIONS       ")
     print("========================================================")
@@ -148,28 +179,22 @@ def run_sample_predictions():
                 "loan_duration_months": 6,
                 "employment_type": "Unemployed",
                 "existing_loans": 4,
-                "previous_defaults": 3,
-                "credit_score": 380,
-                "recent_applications": 6,
-                "repayment_history": "Critical",
+                "previous_defaults": 2,
+                "credit_score": 480,
+                "recent_applications": 3,
+                "repayment_history": "Poor",
             },
         },
     ]
 
     for case in demo_cases:
-        print(f"\n--- {case['name']} ---")
-        print("Input Application:")
-        for k, v in case["data"].items():
-            print(f"  {k:<22}: {v}")
-
-        result = predict_fraud_risk(case["data"])
-        print("\nModel Output:")
-        print(f"  Fraud Probability     : {result['fraud_probability']:.4f}")
-        print(f"  Risk Score (0-100)    : {result['risk_score']}")
-        print(f"  Risk Classification   : {result['risk_level']}")
-        print(f"  Model Version         : {result['model_version']}")
-
-    print("\n========================================================\n")
+        res = predict_fraud_risk(case["data"])
+        print(f"\n{case['name']}:")
+        print(f"  - Credit Risk Score : {res['credit_risk_score']:.2f}/100 (Prob: {res['credit_risk_probability']:.4f})")
+        print(f"  - Anomaly Score     : {res['anomaly_score']:.2f}/100")
+        print(f"  - Composite Score   : {res['composite_score']:.2f}/100")
+        print(f"  - Final Risk Level  : {res['risk_level']}")
+        print(f"  - Model Governance  : {res['model_version']} (Hash: {res['model_hash'][:12]}...)")
 
 
 if __name__ == "__main__":

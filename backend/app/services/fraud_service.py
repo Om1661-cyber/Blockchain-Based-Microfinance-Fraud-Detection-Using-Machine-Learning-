@@ -28,10 +28,10 @@ from ml.config import NUMERICAL_FEATURES, CATEGORICAL_FEATURES, ALL_FEATURES
 
 
 def calculate_risk_level(risk_score: float) -> RiskLevel:
-    """Classifies risk score into standardized RiskLevel enum."""
-    if risk_score < settings.RISK_THRESHOLD_LOW:
+    """Classifies risk score into standardized RiskLevel enum using cost matrix boundaries."""
+    if risk_score < settings.effective_risk_threshold_low:
         return RiskLevel.LOW
-    elif risk_score < settings.RISK_THRESHOLD_HIGH:
+    elif risk_score < settings.effective_risk_threshold_high:
         return RiskLevel.MEDIUM
     else:
         return RiskLevel.HIGH
@@ -91,7 +91,10 @@ def evaluate_and_record_fraud_prediction(
         prediction.fraud_probability = ml_output["fraud_probability"]
         prediction.risk_score = ml_output["risk_score"]
         prediction.risk_level = risk_level_enum
+        prediction.credit_risk_score = ml_output.get("credit_risk_score")
+        prediction.anomaly_score = ml_output.get("anomaly_score")
         prediction.model_version = ml_output["model_version"]
+        prediction.model_hash = ml_output.get("model_hash")
         prediction.rule_flags = rule_flags or []
         prediction.flagged_for_manual_review = flagged_for_manual_review
     else:
@@ -100,7 +103,10 @@ def evaluate_and_record_fraud_prediction(
             fraud_probability=ml_output["fraud_probability"],
             risk_score=ml_output["risk_score"],
             risk_level=risk_level_enum,
+            credit_risk_score=ml_output.get("credit_risk_score"),
+            anomaly_score=ml_output.get("anomaly_score"),
             model_version=ml_output["model_version"],
+            model_hash=ml_output.get("model_hash"),
             rule_flags=rule_flags or [],
             flagged_for_manual_review=flagged_for_manual_review,
         )
@@ -145,8 +151,27 @@ def explain_loan_prediction(loan: LoanApplication) -> FraudExplanationResponse:
     ohe_cols = list(cat_encoder.get_feature_names_out(CATEGORICAL_FEATURES))
     feature_names = list(NUMERICAL_FEATURES) + ohe_cols
 
-    coefs = classifier.coef_[0]
-    intercept = float(classifier.intercept_[0])
+    # Extract coefficients handling both raw classifier and CalibratedClassifierCV
+    if hasattr(classifier, "coef_"):
+        coefs = classifier.coef_[0]
+        intercept = float(classifier.intercept_[0])
+    elif hasattr(classifier, "calibrated_classifiers_"):
+        first_est = classifier.calibrated_classifiers_[0].estimator
+        if hasattr(first_est, "coef_"):
+            coefs = np.mean([cc.estimator.coef_[0] for cc in classifier.calibrated_classifiers_], axis=0)
+            intercept = float(np.mean([cc.estimator.intercept_[0] for cc in classifier.calibrated_classifiers_]))
+        elif hasattr(first_est, "feature_importances_"):
+            coefs = np.mean([cc.estimator.feature_importances_ for cc in classifier.calibrated_classifiers_], axis=0)
+            intercept = 0.0
+        else:
+            coefs = np.ones(len(feature_names)) / len(feature_names)
+            intercept = 0.0
+    elif hasattr(classifier, "feature_importances_"):
+        coefs = classifier.feature_importances_
+        intercept = 0.0
+    else:
+        coefs = np.zeros(len(feature_names))
+        intercept = 0.0
 
     contributions: List[FeatureContribution] = []
     for i, name in enumerate(feature_names):

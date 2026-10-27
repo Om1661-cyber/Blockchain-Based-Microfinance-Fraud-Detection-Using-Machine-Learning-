@@ -12,7 +12,10 @@ class FraudPredictionResponse(BaseModel):
     fraud_probability: float
     risk_score: float
     risk_level: RiskLevel
+    credit_risk_score: Optional[float] = None
+    anomaly_score: Optional[float] = None
     model_version: str
+    model_hash: Optional[str] = None
     rule_flags: Optional[List[Dict[str, Any]]] = None
     flagged_for_manual_review: bool = False
     created_at: datetime

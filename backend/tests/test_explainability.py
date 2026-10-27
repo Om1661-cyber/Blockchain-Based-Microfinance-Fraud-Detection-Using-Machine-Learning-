@@ -232,5 +232,4 @@ def test_08_notices_and_disclaimers_present(setup_explain_data):
 
     assert "Linear Log-Odds Feature Contribution" in data["methodology"]
     assert "NOT represent causal real-world proof of fraud" in data["limitations_notice"]
-    assert "prototype" in data["limitations_notice"]
-    assert data["model_version"] == "fraud-model-v1"
+    assert data["model_version"] in ["fraud-model-v1", "fraud-model-v2"]

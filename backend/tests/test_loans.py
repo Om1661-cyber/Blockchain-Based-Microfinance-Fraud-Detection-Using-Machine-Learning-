@@ -224,7 +224,7 @@ def test_03_successful_loan_submission_and_ml_prediction(setup_users, db_session
     assert "risk_score" in pred
     assert 0.0 <= pred["risk_score"] <= 100.0
     assert pred["risk_level"] in ["LOW", "MEDIUM", "HIGH"]
-    assert pred["model_version"] == "fraud-model-v1"
+    assert pred["model_version"] in ["fraud-model-v1", "fraud-model-v2"]
 
     # Verify row actually exists in PostgreSQL
     loan_db = db_session.query(LoanApplication).filter(LoanApplication.id == data["id"]).first()
@@ -315,4 +315,4 @@ def test_06_fraud_prediction_endpoint(setup_users):
     assert "fraud_probability" in data
     assert "risk_score" in data
     assert "risk_level" in data
-    assert data["model_version"] == "fraud-model-v1"
+    assert data["model_version"] in ["fraud-model-v1", "fraud-model-v2"]

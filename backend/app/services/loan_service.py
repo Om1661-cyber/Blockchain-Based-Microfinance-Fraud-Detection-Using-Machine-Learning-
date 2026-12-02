@@ -15,6 +15,7 @@ from app.models.audit_log import AuditLog
 from app.models.loan import LoanApplication, LoanStatus
 from app.models.user import User, UserRole
 from app.models.blockchain_outbox import BlockchainOutbox, OutboxStatus
+from app.models.blockchain_transaction import BlockchainTransaction
 from app.schemas.loan import LoanApplicationCreate
 from app.services.fraud_service import evaluate_and_record_fraud_prediction
 from app.services.kyc_service import kyc_service
@@ -110,23 +111,24 @@ def create_loan_application(
         )
         db.add(audit_entry)
 
-        # 8. Queue automated on-chain anchoring outbox task in the same transaction
-        app_hash = generate_canonical_application_hash(loan, prediction, hash_version=2)
-        risk_level_code = 0 if risk_str == "LOW" else (1 if risk_str == "MEDIUM" else 2)
-        outbox_payload = {
-            "application_hash": app_hash,
-            "risk_level": risk_level_code,
-            "model_hash": prediction.model_hash or ("0x" + "00" * 32),
-            "identity_hmac": profile.national_id_hmac if profile else ("0x" + "00" * 32),
-            "borrower_signature": loan.borrower_consent_signature,
-        }
-        outbox_entry = BlockchainOutbox(
-            loan_id=loan.id,
-            action="RECORD_SCORED_LOAN",
-            payload=json.dumps(outbox_payload),
-            status=OutboxStatus.PENDING,
-        )
-        db.add(outbox_entry)
+        # 8. Queue automated on-chain anchoring outbox task only if not rejected or fraud review
+        if loan.status not in (LoanStatus.REJECTED, LoanStatus.FRAUD_REVIEW):
+            app_hash = generate_canonical_application_hash(loan, prediction, hash_version=2)
+            risk_level_code = 0 if risk_str == "LOW" else (1 if risk_str == "MEDIUM" else 2)
+            outbox_payload = {
+                "application_hash": app_hash,
+                "risk_level": risk_level_code,
+                "model_hash": prediction.model_hash or ("0x" + "00" * 32),
+                "identity_hmac": profile.national_id_hmac if profile else ("0x" + "00" * 32),
+                "borrower_signature": loan.borrower_consent_signature,
+            }
+            outbox_entry = BlockchainOutbox(
+                loan_id=loan.id,
+                action="RECORD_SCORED_LOAN",
+                payload=json.dumps(outbox_payload),
+                status=OutboxStatus.PENDING,
+            )
+            db.add(outbox_entry)
 
         # 9. Commit all changes atomically
         db.commit()
@@ -272,18 +274,58 @@ def apply_admin_decision(
     )
     db.add(audit_entry)
 
-    # Queue automated on-chain anchoring outbox task
-    new_hash = generate_canonical_application_hash(loan, loan.fraud_prediction, hash_version=2)
-    outbox_entry = BlockchainOutbox(
-        loan_id=loan.id,
-        action="UPDATE_STATUS",
-        payload=json.dumps({
-            "status": target_status.value,
-            "application_hash": new_hash,
-        }),
-        status=OutboxStatus.PENDING,
-    )
-    db.add(outbox_entry)
+    # Queue automated on-chain anchoring outbox task ONLY IF NOT REJECTED
+    if target_status == LoanStatus.APPROVED:
+        # Check if already anchored on chain
+        is_anchored = blockchain_service.is_loan_anchored(db, loan.id)
+        if not is_anchored:
+            app_hash = generate_canonical_application_hash(loan, loan.fraud_prediction, hash_version=2)
+            risk_level_code = 0
+            if loan.fraud_prediction and loan.fraud_prediction.risk_level:
+                lvl_str = str(loan.fraud_prediction.risk_level.value if hasattr(loan.fraud_prediction.risk_level, "value") else loan.fraud_prediction.risk_level).upper()
+                risk_level_code = 0 if lvl_str == "LOW" else (1 if lvl_str == "MEDIUM" else 2)
+
+            profile = kyc_service.get_profile_by_user_id(db, loan.user_id)
+            outbox_payload = {
+                "application_hash": app_hash,
+                "risk_level": risk_level_code,
+                "model_hash": getattr(loan.fraud_prediction, "model_hash", None) or ("0x" + "00" * 32),
+                "identity_hmac": profile.national_id_hmac if profile else ("0x" + "00" * 32),
+                "borrower_signature": loan.borrower_consent_signature,
+            }
+            db.add(BlockchainOutbox(
+                loan_id=loan.id,
+                action="RECORD_SCORED_LOAN",
+                payload=json.dumps(outbox_payload),
+                status=OutboxStatus.PENDING,
+            ))
+
+        new_hash = generate_canonical_application_hash(loan, loan.fraud_prediction, hash_version=2)
+        outbox_entry = BlockchainOutbox(
+            loan_id=loan.id,
+            action="UPDATE_STATUS",
+            payload=json.dumps({
+                "status": target_status.value,
+                "application_hash": new_hash,
+            }),
+            status=OutboxStatus.PENDING,
+        )
+        db.add(outbox_entry)
+    elif target_status == LoanStatus.REJECTED:
+        # When a loan application is REJECTED, strictly exclude it from the blockchain.
+        # Cancel and delete any pending or unconfirmed outbox entries:
+        db.query(BlockchainOutbox).filter(
+            BlockchainOutbox.loan_id == loan.id,
+            BlockchainOutbox.status.in_([OutboxStatus.PENDING, OutboxStatus.FAILED])
+        ).delete(synchronize_session=False)
+
+        # Remove any recorded blockchain transaction records for this rejected loan:
+        db.query(BlockchainTransaction).filter(
+            BlockchainTransaction.loan_application_id == loan.id
+        ).delete(synchronize_session=False)
+    elif target_status == LoanStatus.MANUAL_REVIEW:
+        # Status changed to manual review; no blockchain update needed
+        pass
 
     db.commit()
     db.refresh(loan)

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.database.database import SessionLocal
 from app.models.blockchain_outbox import BlockchainOutbox, OutboxStatus
 from app.models.blockchain_transaction import BlockchainTransaction
+from app.models.loan import LoanApplication, LoanStatus
 from app.services.blockchain_service import blockchain_service
 
 logger = logging.getLogger(__name__)
@@ -88,8 +89,23 @@ class BlockchainWorker:
     def _process_single_entry(self, db: Session, entry: BlockchainOutbox) -> None:
         """Processes one outbox entry and updates its status."""
         try:
+            # Guard: Never anchor rejected loans or rejection statuses onto the blockchain
+            if entry.loan_id:
+                loan = db.query(LoanApplication).filter(LoanApplication.id == entry.loan_id).first()
+                if loan and loan.status == LoanStatus.REJECTED:
+                    logger.info(f"Skipping outbox entry #{entry.id}: Loan #{entry.loan_id} is in REJECTED status.")
+                    db.delete(entry)
+                    db.commit()
+                    return
+
             payload = json.loads(entry.payload)
             action = entry.action.upper()
+
+            if action == "UPDATE_STATUS" and payload.get("status") == "REJECTED":
+                logger.info(f"Skipping outbox entry #{entry.id}: Rejected status is not anchored on blockchain.")
+                db.delete(entry)
+                db.commit()
+                return
             tx_res = None
 
             if action == "RECORD_SCORED_LOAN":

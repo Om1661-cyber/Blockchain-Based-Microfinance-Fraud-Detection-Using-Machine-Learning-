@@ -22,7 +22,7 @@ from app.database.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.blockchain_transaction import BlockchainTransaction
 from app.models.blockchain_outbox import BlockchainOutbox, OutboxStatus
-from app.models.loan import LoanApplication
+from app.models.loan import LoanApplication, LoanStatus
 from app.models.user import User, UserRole
 from app.schemas.blockchain import (
     BlockchainTransactionResponse,
@@ -83,6 +83,12 @@ def anchor_loan_on_blockchain(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Loan application #{loan_id} not found in database",
+        )
+
+    if loan.status == LoanStatus.REJECTED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot anchor loan #{loan_id} onto blockchain: rejected applications are excluded from the blockchain ledger.",
         )
 
     # 1. Multi-source check: already anchored?
@@ -199,6 +205,12 @@ def get_blockchain_record(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Loan application #{loan_id} not found in database",
+        )
+
+    if loan.status == LoanStatus.REJECTED:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No blockchain audit record exists for loan #{loan_id} because the application was rejected.",
         )
 
     allowed_roles = [UserRole.ADMIN, getattr(UserRole, "LOAN_OFFICER", "ADMIN"), getattr(UserRole, "AUDITOR", "ADMIN"), getattr(UserRole, "REGULATOR", "ADMIN")]
@@ -403,6 +415,16 @@ def verify_loan_integrity(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Loan application #{loan_id} not found in database",
+        )
+
+    if loan.status == LoanStatus.REJECTED:
+        return BlockchainVerificationResponse(
+            verified=False,
+            loan_id=loan_id,
+            computed_application_hash=generate_canonical_application_hash(loan, loan.fraud_prediction, hash_version=2),
+            blockchain_application_hash="",
+            transaction_hash="",
+            message=f"Loan #{loan_id} was rejected and is excluded from blockchain anchoring.",
         )
 
     allowed_roles = [UserRole.ADMIN, getattr(UserRole, "LOAN_OFFICER", "ADMIN"), getattr(UserRole, "AUDITOR", "ADMIN"), getattr(UserRole, "REGULATOR", "ADMIN")]

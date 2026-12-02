@@ -103,6 +103,9 @@ class ReconciliationService:
                     })
                     continue
 
+                if loan.status == LoanStatus.REJECTED:
+                    continue
+
                 # Ensure outbox entry is marked CONFIRMED if present
                 outbox_entry = (
                     db.query(BlockchainOutbox)

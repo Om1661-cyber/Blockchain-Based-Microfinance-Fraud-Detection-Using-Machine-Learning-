@@ -34,6 +34,8 @@ from app.models.user import User, UserRole
 from app.models.loan import LoanApplication, LoanStatus
 from app.models.fraud_prediction import FraudPrediction, RiskLevel
 from app.models.audit_log import AuditLog
+from app.models.blockchain_outbox import BlockchainOutbox
+from app.models.blockchain_transaction import BlockchainTransaction
 
 client = TestClient(app)
 
@@ -285,3 +287,54 @@ def test_10_metrics_real_aggregation(setup_admin_data, db_session):
     assert data["total_applications"] == actual_db_total
     assert data["approved_applications"] >= 1
     assert data["rejected_applications"] >= 1
+
+
+def test_11_rejected_loans_excluded_from_blockchain(setup_admin_data, db_session):
+    borrower = setup_admin_data["borrower"]
+    admin_headers = {"Authorization": f"Bearer {setup_admin_data['admin_token']}"}
+
+    # Create a fresh loan application in FRAUD_REVIEW
+    loan = LoanApplication(
+        user_id=borrower.id,
+        age=38,
+        loan_amount=80000.0,
+        loan_duration_months=12,
+        monthly_income=20000.0,
+        employment_type="Self-Employed",
+        existing_loans=3,
+        previous_defaults=2,
+        credit_score=520,
+        recent_applications=3,
+        repayment_history="Poor",
+        status=LoanStatus.FRAUD_REVIEW,
+    )
+    db_session.add(loan)
+    db_session.commit()
+    db_session.refresh(loan)
+
+    # Reject the loan application
+    res = client.patch(
+        f"/api/admin/loans/{loan.id}/decision",
+        json={"decision": "REJECTED", "notes": "Extreme fraud risk score"},
+        headers=admin_headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "REJECTED"
+
+    # Verify no BlockchainOutbox entries exist for this rejected loan
+    outbox_count = db_session.query(BlockchainOutbox).filter(BlockchainOutbox.loan_id == loan.id).count()
+    assert outbox_count == 0
+
+    # Verify no BlockchainTransaction records exist for this rejected loan
+    tx_count = db_session.query(BlockchainTransaction).filter(BlockchainTransaction.loan_application_id == loan.id).count()
+    assert tx_count == 0
+
+    # Attempting to anchor this rejected loan must fail with HTTP 400
+    anchor_res = client.post(f"/api/blockchain/anchor/{loan.id}", headers=admin_headers)
+    assert anchor_res.status_code == 400
+    assert "rejected" in anchor_res.json()["detail"].lower()
+
+    # Querying blockchain record must return HTTP 404
+    get_bc_res = client.get(f"/api/blockchain/{loan.id}", headers=admin_headers)
+    assert get_bc_res.status_code == 404
+

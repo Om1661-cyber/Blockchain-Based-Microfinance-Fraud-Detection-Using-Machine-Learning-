@@ -742,6 +742,46 @@ const ApplicationDetails = () => {
   };
 
   const renderBlockchainCard = () => {
+    if (loan?.status === 'REJECTED') {
+      return (
+        <div className="card" style={{ backgroundColor: '#ffffff' }}>
+          <div className="card-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Blocks size={20} color="#6b7280" />
+              <h3 style={{ fontSize: '1.15rem' }}>Blockchain Audit Verification</h3>
+            </div>
+            <span className="badge" style={{ backgroundColor: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca' }}>Not Anchored</span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem', padding: '0.75rem 0' }}>
+            <div
+              style={{
+                width: '44px',
+                height: '44px',
+                borderRadius: '10px',
+                backgroundColor: '#fef2f2',
+                color: '#dc2626',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <AlertTriangle size={22} />
+            </div>
+            <div>
+              <h4 style={{ fontSize: '0.95rem', marginBottom: '0.25rem', color: '#991b1b' }}>
+                Rejected Loan — Excluded From Blockchain Ledger
+              </h4>
+              <p style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem', lineHeight: '1.5', margin: 0 }}>
+                This loan application was <strong>REJECTED</strong>. Under platform governance, rejected applications are strictly excluded from decentralized EVM smart contract anchoring and remain purely off-chain in internal records.
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     if (!blockchainRecord) {
       return (
         <div className="card" style={{ backgroundColor: '#ffffff' }}>
